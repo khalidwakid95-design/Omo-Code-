@@ -14,6 +14,16 @@ import java.util.concurrent.TimeUnit
 data class ModelOption(val id: String, val providerID: String, val name: String)
 data class AgentOption(val id: String, val name: String)
 
+data class OpenCodeUiState(
+    val serverReady: Boolean = false,
+    val models: List<ModelOption> = emptyList(),
+    val agents: List<AgentOption> = emptyList(),
+    val selectedModel: ModelOption? = null,
+    val selectedAgent: AgentOption? = null,
+    val loadingModels: Boolean = false,
+    val error: String? = null
+)
+
 /**
  * Tiny client for the OpenCode v2 HTTP API exposed by `opencode serve`.
  *

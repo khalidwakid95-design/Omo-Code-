@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -63,6 +64,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,6 +97,9 @@ import com.example.data.local.SessionEntity
 import com.example.data.local.WorkspaceEntity
 import com.example.data.workspace.WorkspaceFileItem
 import com.example.domain.AgentOrchestrator
+import com.example.opencode.ModelOption
+import com.example.opencode.OpenCodeUiState
+import com.example.runtime.IdeRuntimeState
 import com.example.ui.AgentUiStatus
 import com.example.ui.AppDestination
 import com.example.ui.components.PlanProposalCard
@@ -155,6 +160,13 @@ fun CodeWorkspaceScreen(
     onSaveCodeBlock: (String, String) -> Unit,
     onRunCodeBlock: (String) -> Unit,
     onShowToast: (String) -> Unit,
+    openCodeState: OpenCodeUiState,
+    ideState: IdeRuntimeState,
+    onFetchOpenCodeModels: () -> Unit,
+    onSelectOpenCodeModel: (ModelOption?) -> Unit,
+    onStartRuntime: () -> Unit,
+    onOpenSetup: () -> Unit,
+    onOpenVsCode: () -> Unit,
     onNavigate: (AppDestination) -> Unit
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -193,9 +205,9 @@ fun CodeWorkspaceScreen(
             if (messages.isEmpty()) {
                 OmoCodeHeroEmptyState(
                     onPromptClick = { prompt ->
-                        if (enabledProviders.isEmpty()) {
-                            onShowToast("Add an API key or enable AirLLM in Keys first")
-                            onNavigate(AppDestination.PROVIDERS)
+                        if (enabledProviders.isEmpty() && openCodeState.selectedModel == null) {
+                            onShowToast("Chat me model select karein (OpenCode ya API key)")
+                            showProviderPicker = true
                         } else {
                             onSendPrompt(prompt)
                         }
@@ -661,6 +673,34 @@ fun CodeWorkspaceScreen(
                             }
                         }
 
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            modifier = Modifier
+                                .height(38.dp)
+                                .clip(CircleShape)
+                                .clickable { onOpenVsCode() }
+                                .testTag("vscode_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Code,
+                                    contentDescription = "Open VS Code",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Text(
+                                    text = "VS Code",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
                         Spacer(Modifier.weight(1f))
 
                         val canSend = inputText.isNotBlank()
@@ -779,10 +819,7 @@ fun CodeWorkspaceScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    if (enabledProviders.isEmpty()) onNavigate(AppDestination.PROVIDERS)
-                                    else showProviderPicker = true
-                                }
+                                .clickable { showProviderPicker = true }
                                 .testTag("provider_selector_chip")
                         ) {
                             Row(
@@ -790,9 +827,11 @@ fun CodeWorkspaceScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                val modelLabel = activeProvider?.let {
+                                val modelLabel = openCodeState.selectedModel?.let {
+                                    "OC · ${it.name}"
+                                } ?: activeProvider?.let {
                                     formatFriendlyModelName(it.modelId)
-                                } ?: "Add API Key"
+                                } ?: "Select Model"
                                 Text(
                                     text = modelLabel,
                                     style = MaterialTheme.typography.labelLarge,
@@ -928,7 +967,7 @@ fun CodeWorkspaceScreen(
         }
     }
 
-    // Provider & Live API Model Picker Modal
+    // Unified Chat Model Picker: OpenCode (OpenCode/VS Code runtime) + Omo providers
     if (showProviderPicker) {
         val activeType = activeProvider?.let {
             runCatching { ProviderType.valueOf(it.providerType) }.getOrNull()
@@ -938,6 +977,13 @@ fun CodeWorkspaceScreen(
         LaunchedEffect(showProviderPicker, activeProvider?.id) {
             if (activeProvider != null && activeType != null && activeFetched.isEmpty()) {
                 onFetchModels(activeType, activeProvider.baseUrl, activeProvider.apiKey, null)
+            }
+        }
+        LaunchedEffect(showProviderPicker, openCodeState.serverReady) {
+            if (showProviderPicker && openCodeState.serverReady &&
+                openCodeState.models.isEmpty() && !openCodeState.loadingModels
+            ) {
+                onFetchOpenCodeModels()
             }
         }
 
@@ -954,12 +1000,225 @@ fun CodeWorkspaceScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Select Key & Model", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Text("Select Model", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     OutlinedButton(onClick = {
                         showProviderPicker = false
                         onNavigate(AppDestination.PROVIDERS)
                     }) { Text("Keys & Usage") }
                 }
+
+                // OpenCode models from the built-in OpenCode / VS Code runtime
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        if (openCodeState.selectedModel != null) TerracottaPrimary
+                        else MaterialTheme.colorScheme.outlineVariant
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "OpenCode (VS Code Runtime)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = when {
+                                        !ideState.rootfsInstalled -> "Runtime not installed"
+                                        ideState.setupActive -> "Installing runtime…"
+                                        ideState.starting -> "Starting server…"
+                                        openCodeState.serverReady -> "Connected · ${openCodeState.models.size} model(s)"
+                                        else -> "Server stopped"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (openCodeState.serverReady) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (openCodeState.serverReady) {
+                                TextButton(
+                                    onClick = { onFetchOpenCodeModels() },
+                                    enabled = !openCodeState.loadingModels
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Refresh", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+
+                        when {
+                            !ideState.rootfsInstalled -> {
+                                Text(
+                                    "OpenCode aur VS Code download nahi hue. Settings me runtime install karein.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = {
+                                        showProviderPicker = false
+                                        onOpenSetup()
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Download in Settings")
+                                }
+                            }
+
+                            ideState.setupActive || ideState.starting -> {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text(
+                                    ideState.setupMessage.ifBlank {
+                                        if (ideState.starting) "OpenCode server start ho raha hai…"
+                                        else "Runtime install ho raha hai…"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+
+                            !openCodeState.serverReady -> {
+                                Text(
+                                    "OpenCode server band hai. Start karke models load karein.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = { onStartRuntime() },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Start OpenCode Server")
+                                }
+                            }
+
+                            else -> {
+                                openCodeState.error?.let { err ->
+                                    Text(
+                                        "Error: $err",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                if (openCodeState.loadingModels) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text(
+                                            "Models load ho rahe hain…",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                } else if (openCodeState.models.isEmpty()) {
+                                    Text(
+                                        "Koi model nahi mila. opencode.json me provider/model config karein.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { onFetchOpenCodeModels() },
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Refresh") }
+                                        OutlinedButton(
+                                            onClick = {
+                                                showProviderPicker = false
+                                                onOpenSetup()
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("OpenCode Setup") }
+                                    }
+                                } else {
+                                    openCodeState.models.forEach { model ->
+                                        val isSelected = openCodeState.selectedModel?.let {
+                                            it.id == model.id && it.providerID == model.providerID
+                                        } == true
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.surfaceContainerLowest,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSelected) TerracottaPrimary
+                                                else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    onSelectOpenCodeModel(model)
+                                                    showProviderPicker = false
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        model.name,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        "${model.providerID} · ${model.id}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (isSelected) {
+                                                    Text(
+                                                        "✓ Selected",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = TerracottaPrimary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            showProviderPicker = false
+                                            onOpenSetup()
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("OpenCode config / setup")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    "Omo Code API Keys & Models",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyanAgent
+                )
 
                 // Free Model Mode Toggle right in Model Picker
                 Surface(
@@ -996,8 +1255,19 @@ fun CodeWorkspaceScreen(
                 }
 
                 // Configured Keys
+                if (enabledProviders.isEmpty()) {
+                    OutlinedButton(
+                        onClick = {
+                            showProviderPicker = false
+                            onNavigate(AppDestination.PROVIDERS)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Add API Key / Provider")
+                    }
+                }
                 enabledProviders.forEach { p ->
-                    val selected = p.id == activeProvider?.id
+                    val selected = p.id == activeProvider?.id && openCodeState.selectedModel == null
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1005,6 +1275,7 @@ fun CodeWorkspaceScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
+                                onSelectOpenCodeModel(null)
                                 onSelectProvider(p)
                                 showProviderPicker = false
                             }
@@ -1057,7 +1328,7 @@ fun CodeWorkspaceScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             activeFetched.take(35).forEach { m ->
-                                val isCurrent = m.id == activeProvider.modelId
+                                val isCurrent = openCodeState.selectedModel == null && m.id == activeProvider.modelId
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,

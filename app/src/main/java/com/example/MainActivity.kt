@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,8 +75,9 @@ import com.example.ui.AppDestination
 import com.example.ui.PocketCodeViewModel
 import com.example.ui.components.SessionsDrawerSheet
 import com.example.runtime.IdeRuntime
-import com.example.ui.OpenCodeScreen
-import com.example.ui.VsCodeScreen
+import com.example.ui.IdeSetupContent
+import com.example.ui.IdeSetupSheet
+import com.example.ui.VsCodeFullScreenDialog
 import com.example.ui.screens.CodeWorkspaceScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.ProvidersAnalyticsScreen
@@ -159,10 +161,15 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
     val modelFetchError by viewModel.modelFetchError.collectAsStateWithLifecycle()
     val ubuntuSetupState by viewModel.ubuntuSetupState.collectAsStateWithLifecycle()
     val toastEvent by viewModel.toastEvent.collectAsStateWithLifecycle()
+    val openCodeState by viewModel.openCodeState.collectAsStateWithLifecycle()
+    val ideRuntimeState by IdeRuntime.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     var showSessionsSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showIdeSetup by remember { mutableStateOf(false) }
+    var showVsCode by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(toastEvent) {
@@ -325,7 +332,7 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Agent & Theme Settings") },
+                                    text = { Text("Settings & Runtime (OpenCode / VS Code)") },
                                     onClick = {
                                         showOverflowMenu = false
                                         showSettingsSheet = true
@@ -432,16 +439,15 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                             onSaveCodeBlock = viewModel::saveCodeBlockToWorkspace,
                             onRunCodeBlock = viewModel::runTerminalCommand,
                             onShowToast = viewModel::showToast,
+                            openCodeState = openCodeState,
+                            ideState = ideRuntimeState,
+                            onFetchOpenCodeModels = viewModel::fetchOpenCodeModels,
+                            onSelectOpenCodeModel = viewModel::selectOpenCodeModel,
+                            onStartRuntime = { IdeRuntime.startService(context) },
+                            onOpenSetup = { showIdeSetup = true },
+                            onOpenVsCode = { showVsCode = true },
                             onNavigate = navigateTo
                         )
-                    }
-
-                    composable(AppDestination.OPENCODE.route) {
-                        OpenCodeScreen()
-                    }
-
-                    composable(AppDestination.VSCODE.route) {
-                        VsCodeScreen()
                     }
 
                     composable(AppDestination.FILES.route) {
@@ -625,7 +631,30 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                     }
                     Switch(checked = prefs.multiKeyFailover, onCheckedChange = viewModel::setMultiKeyFailover)
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                IdeSetupContent(
+                    showTitle = true,
+                    scrollable = false,
+                    horizontalPadding = 0.dp,
+                    bottomPadding = 0.dp,
+                    onOpenVsCode = {
+                        showSettingsSheet = false
+                        showVsCode = true
+                    }
+                )
             }
         }
+    }
+
+    if (showIdeSetup) {
+        IdeSetupSheet(
+            onDismiss = { showIdeSetup = false },
+            onOpenVsCode = { showVsCode = true }
+        )
+    }
+
+    if (showVsCode) {
+        VsCodeFullScreenDialog(onClose = { showVsCode = false })
     }
 }

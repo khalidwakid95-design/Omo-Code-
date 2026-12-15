@@ -180,8 +180,8 @@ object IdeRuntime {
 
                     val rootfs = ubuntuManager.rootfsDir
                     val missing = buildList {
-                        if (!File(rootfs, "usr/local/bin/opencode").exists()) add("OpenCode")
-                        if (!File(rootfs, "usr/local/bin/code-server").exists()) add("code-server")
+                        if (!hasOpenCodeBinary(rootfs)) add("OpenCode")
+                        if (!hasCodeServerBinary(rootfs)) add("code-server")
                     }
                     if (missing.isNotEmpty()) {
                         throw IllegalStateException(
@@ -293,7 +293,43 @@ object IdeRuntime {
         appendLog("runtime", "Servers stopped")
     }
 
+    /** Wipes the extracted rootfs (and partial download) so the next start re-downloads it. */
+    suspend fun resetRuntime() {
+        if (!::appContext.isInitialized) return
+        stopServers()
+        val result = withContext(Dispatchers.IO) { ubuntuManager.resetRootfs() }
+        result.fold(
+            onSuccess = {
+                appendLog("setup", "Runtime rootfs reset — next start will download/extract it again")
+            },
+            onFailure = { err ->
+                appendLog("setup", "Runtime reset failed: ${err.message}")
+            }
+        )
+        _state.value = IdeRuntimeState(
+            rootfsInstalled = ubuntuManager.isFullyReady(),
+            setupMessage = "",
+            lastError = result.exceptionOrNull()?.message,
+            logs = synchronized(logLock) { logBuffer.toList() }
+        )
+    }
+
     // ---------------------------------------------------------------- internals
+
+    /**
+     * The guest has /usr/local/bin/opencode -> /root/.opencode/bin/opencode.
+     * On the Android host that absolute symlink target cannot be resolved, so
+     * File.exists() on the symlink returns false even though the binary is
+     * present (and works inside PRoot). Check the real target too.
+     */
+    private fun hasOpenCodeBinary(rootfs: File): Boolean =
+        File(rootfs, "usr/local/bin/opencode").exists() ||
+            File(rootfs, "root/.opencode/bin/opencode").exists()
+
+    private fun hasCodeServerBinary(rootfs: File): Boolean =
+        File(rootfs, "usr/local/bin/code-server").exists() ||
+            File(rootfs, "usr/local/lib/node_modules/code-server/bin/code-server").exists() ||
+            File(rootfs, "usr/local/lib/node_modules/code-server/out/node/entry.js").exists()
 
     private suspend fun ensureRootfsInternal() {
         val result = ubuntuManager.ensureExtracted(

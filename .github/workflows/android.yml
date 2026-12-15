@@ -28,7 +28,7 @@ jobs:
         with:
           packages: "platforms;android-36 build-tools;36.0.0 platform-tools"
 
-      - name: Generate debug keystore
+      - name: Ensure stable debug keystore
         run: |
           set -euo pipefail
           if [ ! -f debug.keystore ]; then
@@ -39,6 +39,15 @@ jobs:
               -keypass android \
               -dname "CN=Android Debug,O=Android,C=US" \
               -keyalg RSA -keysize 2048 -validity 10000
+            # Persist the same signing key for future builds so APK updates install
+            # over previous versions instead of failing with a signature mismatch.
+            if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add -f debug.keystore
+              git commit -m "chore(ci): add stable debug signing keystore [skip ci]"
+              git push origin HEAD:main
+            fi
           fi
 
       - name: Build debug APK

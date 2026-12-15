@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -34,10 +35,17 @@ import com.example.data.workspace.WebSearchClient
 import com.example.data.workspace.WorkspaceFileItem
 import com.example.data.workspace.WorkspaceFileManager
 import com.example.domain.AgentOrchestrator
+import com.example.opencode.AgentOption
+import com.example.opencode.ModelOption
+import com.example.opencode.OpenCodeClient
+import com.example.opencode.OpenCodeUiState
+import com.example.runtime.IdeRuntime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -46,17 +54,20 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
 import java.util.UUID
 
 enum class AppDestination(val route: String, val label: String) {
     CODE("code", "Chat"),
-    OPENCODE("opencode", "OpenCode"),
     FILES("files", "Changes"),
     TERMINAL("terminal", "Terminal"),
-    VSCODE("vscode", "VS Code"),
     PROVIDERS("providers", "Keys")
 }
 
@@ -160,12 +171,67 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
     private val _ubuntuSetupState = MutableStateFlow(shellExecutor.initialUbuntuSetupState())
     val ubuntuSetupState: StateFlow<UbuntuSetupState> = _ubuntuSetupState.asStateFlow()
 
+    // --- OpenCode (v2 HTTP API) integrated into the normal chat ---
+
+    private val openCodePrefs = application.getSharedPreferences("opencode_chat", Context.MODE_PRIVATE)
+    private val openCodeClient: OpenCodeClient
+    private val _openCodeState = MutableStateFlow(OpenCodeUiState())
+    val openCodeState: StateFlow<OpenCodeUiState> = _openCodeState.asStateFlow()
+
+    private var openCodeEventJob: Job? = null
+    private var openCodeEventCall: okhttp3.Call? = null
+    private var openCodeTurnDone: CompletableDeferred<Unit>? = null
+    private var activeOpenCodeSessionId: String? = null
+    private var activeOpenCodeOmoSessionId: String? = null
+    private var activeOpenCodeModel: ModelOption? = null
+    private var activeOpenCodeTurnError: String? = null
+    private var activeOpenCodeTurnStartedAt: Long = 0L
+    private val openCodeTextByMessage = HashMap<String, StringBuilder>()
+    private val openCodeMessageCreatedAt = HashMap<String, Long>()
+    private var openCodeMessageSeq = 0
+    private var openCodeLastFlushAt = 0L
+
     private var activeTurnJob: Job? = null
     private var ubuntuBootstrapJob: Job? = null
     private var approvalDeferred: CompletableDeferred<AgentOrchestrator.ApprovalDecision>? = null
     private var questionDeferred: CompletableDeferred<String>? = null
 
     init {
+        IdeRuntime.init(application)
+        openCodeClient = OpenCodeClient(IdeRuntime.serverPassword)
+        val savedModelId = openCodePrefs.getString("model_id", null)
+        val savedModelProvider = openCodePrefs.getString("model_provider", null)
+        val savedModelName = openCodePrefs.getString("model_name", null)
+        val savedModel = if (!savedModelId.isNullOrBlank() && !savedModelProvider.isNullOrBlank()) {
+            ModelOption(savedModelId, savedModelProvider, savedModelName?.takeIf { it.isNotBlank() } ?: savedModelId)
+        } else {
+            null
+        }
+        val savedAgentId = openCodePrefs.getString("agent_id", null)
+        val savedAgentName = openCodePrefs.getString("agent_name", null)
+        val savedAgent = if (!savedAgentId.isNullOrBlank()) {
+            AgentOption(savedAgentId, savedAgentName?.takeIf { it.isNotBlank() } ?: savedAgentId)
+        } else {
+            null
+        }
+        _openCodeState.value = OpenCodeUiState(
+            selectedModel = savedModel,
+            selectedAgent = savedAgent
+        )
+
+        viewModelScope.launch {
+            IdeRuntime.state.collect { rt ->
+                val ready = rt.openCodeRunning && !rt.starting
+                if (ready && !_openCodeState.value.serverReady) {
+                    _openCodeState.update { it.copy(serverReady = true, error = null) }
+                    startOpenCodeEventLoop()
+                    fetchOpenCodeModelsInternal()
+                } else if (!ready && _openCodeState.value.serverReady) {
+                    disconnectOpenCode()
+                }
+            }
+        }
+
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -225,6 +291,7 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteSession(session: SessionEntity) {
         viewModelScope.launch {
+            clearOpenCodeMapping(session.id)
             repository.deleteSession(session.id)
             val remaining = sessions.value.filter { it.id != session.id }
             if (remaining.isEmpty()) {
@@ -238,10 +305,41 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
 
     fun selectActiveProvider(provider: ProviderConfigEntity) {
         val sess = activeSession.value ?: return
+        clearSelectedOpenCodeModel()
         viewModelScope.launch {
             repository.updateSession(sess.copy(activeProviderId = provider.id))
             showToast("Active model: ${provider.label} (${provider.modelId})")
         }
+    }
+
+    fun selectOpenCodeModel(model: ModelOption?) {
+        _openCodeState.update { it.copy(selectedModel = model) }
+        openCodePrefs.edit().apply {
+            if (model == null) {
+                remove("model_id")
+                remove("model_provider")
+                remove("model_name")
+            } else {
+                putString("model_id", model.id)
+                putString("model_provider", model.providerID)
+                putString("model_name", model.name)
+            }
+        }.apply()
+        if (model != null) {
+            showToast(
+                if (_openCodeState.value.serverReady) "OpenCode model: ${model.name}"
+                else "OpenCode model selected — server start karein"
+            )
+        }
+    }
+
+    private fun clearSelectedOpenCodeModel() {
+        _openCodeState.update { it.copy(selectedModel = null) }
+        openCodePrefs.edit()
+            .remove("model_id")
+            .remove("model_provider")
+            .remove("model_name")
+            .apply()
     }
 
     fun toggleAttachedFile(relativePath: String) {
@@ -252,6 +350,415 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearAttachedFiles() {
         _attachedFiles.value = emptyList()
+    }
+
+    // --- OpenCode server bridge (models + routing inside normal chat) ---
+
+    private fun openCodeMappingKey(omoSessionId: String) = "oc_session_$omoSessionId"
+    private fun openCodeMappingModelKey(omoSessionId: String) = "oc_session_model_$omoSessionId"
+
+    private fun clearOpenCodeMapping(omoSessionId: String) {
+        openCodePrefs.edit()
+            .remove(openCodeMappingKey(omoSessionId))
+            .remove(openCodeMappingModelKey(omoSessionId))
+            .apply()
+    }
+
+    fun fetchOpenCodeModels() {
+        viewModelScope.launch { fetchOpenCodeModelsInternal() }
+    }
+
+    private suspend fun fetchOpenCodeModelsInternal() {
+        if (!_openCodeState.value.serverReady) return
+        _openCodeState.update { it.copy(loadingModels = true, error = null) }
+        val result = withContext(Dispatchers.IO) {
+            runCatching { openCodeClient.listModels() to openCodeClient.listAgents() }
+        }
+        result.fold(
+            onSuccess = { (models, agents) ->
+                _openCodeState.update { st ->
+                    val current = st.selectedModel
+                    val matched = current?.let { sel ->
+                        models.firstOrNull { it.id == sel.id && it.providerID == sel.providerID }
+                    }
+                    st.copy(
+                        loadingModels = false,
+                        models = models,
+                        agents = agents,
+                        selectedModel = matched ?: current,
+                        error = null
+                    )
+                }
+                IdeRuntime.appendLog(
+                    "opencode",
+                    "Loaded ${models.size} model(s), ${agents.size} agent(s)"
+                )
+            },
+            onFailure = { err ->
+                _openCodeState.update {
+                    it.copy(
+                        loadingModels = false,
+                        error = err.message ?: "Models load failed"
+                    )
+                }
+            }
+        )
+    }
+
+    private fun disconnectOpenCode() {
+        try {
+            openCodeEventCall?.cancel()
+        } catch (_: Exception) {
+        }
+        openCodeEventCall = null
+        openCodeEventJob?.cancel()
+        openCodeEventJob = null
+        if (activeOpenCodeSessionId != null) {
+            activeOpenCodeTurnError = "OpenCode server stopped"
+            openCodeTurnDone?.complete(Unit)
+        }
+        _openCodeState.update {
+            it.copy(
+                serverReady = false,
+                loadingModels = false,
+                models = emptyList(),
+                error = null
+            )
+        }
+    }
+
+    private fun startOpenCodeEventLoop() {
+        if (openCodeEventJob?.isActive == true) return
+        openCodeEventJob = viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                try {
+                    val request = Request.Builder()
+                        .url(openCodeClient.eventUrl())
+                        .header("Authorization", openCodeClient.authHeader())
+                        .build()
+                    val call = openCodeClient.sseHttp.newCall(request)
+                    openCodeEventCall = call
+                    call.execute().use { resp ->
+                        if (!resp.isSuccessful) throw IllegalStateException("SSE HTTP ${resp.code}")
+                        val source = resp.body?.source() ?: throw IllegalStateException("SSE empty body")
+                        while (isActive && !source.exhausted()) {
+                            val line = source.readUtf8Line() ?: break
+                            if (line.startsWith("data:")) {
+                                val json = runCatching {
+                                    JSONObject(line.removePrefix("data:").trim())
+                                }.getOrNull()
+                                if (json != null) handleOpenCodeEvent(json)
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (isActive) delay(2000)
+                }
+            }
+        }
+    }
+
+    private suspend fun handleOpenCodeEvent(ev: JSONObject) {
+        val type = ev.optString("type")
+        val data = ev.optJSONObject("data") ?: JSONObject()
+
+        if (type == "permission.asked") {
+            val requestId = data.optString("id")
+            val eventSid = data.optString("sessionID")
+            val action = data.optString("action")
+            if (eventSid.isNotEmpty() && requestId.isNotEmpty()) {
+                if (eventSid == activeOpenCodeSessionId) {
+                    _agentStatus.value = _agentStatus.value.copy(
+                        statusText = "Auto-approving permission: $action"
+                    )
+                }
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching { openCodeClient.replyPermission(eventSid, requestId, "once") }
+                }
+            }
+            return
+        }
+
+        val sid = activeOpenCodeSessionId ?: return
+        if (data.optString("sessionID") != sid) return
+        val omoSessionId = activeOpenCodeOmoSessionId ?: return
+        val model = activeOpenCodeModel
+
+        when (type) {
+            "session.text.started" -> {
+                _agentStatus.value = _agentStatus.value.copy(statusText = "Responding…")
+            }
+
+            "session.text.delta" -> {
+                val aid = data.optString("assistantMessageID").ifEmpty { data.optString("messageID") }
+                if (aid.isEmpty()) return
+                val sb = openCodeTextByMessage.getOrPut(aid) { StringBuilder() }
+                sb.append(data.optString("delta"))
+                val now = System.currentTimeMillis()
+                if (now - openCodeLastFlushAt >= 350L) {
+                    openCodeLastFlushAt = now
+                    upsertOpenCodeAssistantMessage(omoSessionId, sid, aid, sb.toString(), model)
+                }
+            }
+
+            "session.text.ended" -> {
+                val aid = data.optString("assistantMessageID").ifEmpty { data.optString("messageID") }
+                if (aid.isEmpty()) return
+                val full = data.optString("text")
+                val sb = openCodeTextByMessage.getOrPut(aid) { StringBuilder() }
+                if (full.isNotEmpty()) {
+                    sb.clear()
+                    sb.append(full)
+                }
+                upsertOpenCodeAssistantMessage(omoSessionId, sid, aid, sb.toString(), model)
+            }
+
+            "session.execution.started" -> {
+                _agentStatus.value = _agentStatus.value.copy(isRunning = true, statusText = "Working…")
+            }
+
+            "session.tool.called" -> {
+                val name = data.optString("name").ifEmpty { data.optString("tool") }
+                _agentStatus.value = _agentStatus.value.copy(
+                    statusText = if (name.isNotEmpty()) "Tool: $name" else "Running tool…"
+                )
+            }
+
+            "session.tool.success", "session.tool.failed" -> {
+                _agentStatus.value = _agentStatus.value.copy(statusText = "Working…")
+            }
+
+            "session.execution.succeeded", "session.execution.failed", "session.idle" -> {
+                if (type == "session.execution.failed") {
+                    val errObj = data.optJSONObject("error")
+                    activeOpenCodeTurnError = errObj?.let { e ->
+                        e.optString("message").ifEmpty { e.toString() }
+                    } ?: data.optString("error").takeIf { it.isNotBlank() }
+                        ?: "Execution failed"
+                }
+                openCodeTurnDone?.complete(Unit)
+            }
+        }
+    }
+
+    private fun openCodeSessionFor(
+        omoSessionId: String,
+        title: String,
+        model: ModelOption,
+        agent: AgentOption?
+    ): String {
+        val modelKey = "${model.providerID}/${model.id}"
+        val existing = openCodePrefs.getString(openCodeMappingKey(omoSessionId), null)
+        val existingModel = openCodePrefs.getString(openCodeMappingModelKey(omoSessionId), null)
+        if (!existing.isNullOrBlank() && existingModel == modelKey) return existing
+        val created = openCodeClient.createSession(
+            title = title.take(40),
+            directory = IdeRuntime.WORKSPACE_GUEST,
+            model = model,
+            agent = agent
+        )
+        openCodePrefs.edit()
+            .putString(openCodeMappingKey(omoSessionId), created)
+            .putString(openCodeMappingModelKey(omoSessionId), modelKey)
+            .apply()
+        return created
+    }
+
+    private suspend fun upsertOpenCodeAssistantMessage(
+        omoSessionId: String,
+        sid: String,
+        assistantId: String,
+        text: String,
+        model: ModelOption?
+    ) {
+        val roomId = "oc-$sid-$assistantId"
+        val createdAt = openCodeMessageCreatedAt.getOrPut(roomId) {
+            activeOpenCodeTurnStartedAt + (openCodeMessageSeq++)
+        }
+        repository.addMessage(
+            MessageEntity(
+                id = roomId,
+                sessionId = omoSessionId,
+                role = MessageRole.ASSISTANT.name,
+                content = text.ifBlank { "…" },
+                mode = activeSession.value?.mode ?: AgentMode.AGENT.name,
+                providerName = "OpenCode",
+                modelName = model?.id.orEmpty(),
+                createdAt = createdAt
+            )
+        )
+    }
+
+    private suspend fun persistOpenCodeAssistantMessages(
+        omoSessionId: String,
+        sid: String,
+        model: ModelOption?
+    ) {
+        val raw = runCatching { openCodeClient.getMessages(sid) }.getOrDefault(emptyList())
+        if (raw.isEmpty()) return
+        val existing = repository.getMessages(omoSessionId).associateBy { it.id }
+        raw.reversed().forEach { o ->
+            if (o.optString("type") != "assistant") return@forEach
+            val messageId = o.optString("id")
+            if (messageId.isEmpty()) return@forEach
+            val parsed = parseOpenCodeAssistant(o) ?: return@forEach
+            val roomId = "oc-$sid-$messageId"
+            val old = existing[roomId]
+            val createdAt = old?.createdAt ?: openCodeMessageCreatedAt.getOrPut(roomId) {
+                activeOpenCodeTurnStartedAt + (openCodeMessageSeq++)
+            }
+            repository.addMessage(
+                MessageEntity(
+                    id = roomId,
+                    sessionId = omoSessionId,
+                    role = MessageRole.ASSISTANT.name,
+                    content = parsed.first,
+                    mode = old?.mode ?: AgentMode.AGENT.name,
+                    providerName = "OpenCode",
+                    modelName = model?.id.orEmpty(),
+                    isError = parsed.second,
+                    createdAt = createdAt
+                )
+            )
+        }
+    }
+
+    private fun parseOpenCodeAssistant(o: JSONObject): Pair<String, Boolean>? {
+        val id = o.optString("id")
+        if (id.isEmpty()) return null
+        val text = StringBuilder()
+        val reasoning = StringBuilder()
+        val tools = ArrayList<String>()
+        val content = o.optJSONArray("content")
+        if (content != null) {
+            for (i in 0 until content.length()) {
+                val part = content.optJSONObject(i) ?: continue
+                when (part.optString("type")) {
+                    "text" -> text.append(part.optString("text"))
+                    "reasoning" -> reasoning.append(part.optString("text"))
+                    "tool" -> {
+                        val name = part.optString("name")
+                        val status = part.optJSONObject("state")?.optString("status").orEmpty()
+                        tools.add(name + if (status.isNotEmpty()) " ($status)" else "")
+                    }
+                }
+            }
+        }
+        val error = o.optJSONObject("error")?.let { e ->
+            e.optString("message").ifEmpty { e.toString() }
+        }
+        val body = when {
+            text.isNotBlank() -> text.toString()
+            error != null -> "OpenCode error: $error"
+            tools.isNotEmpty() -> tools.joinToString("\n") { "🔧 $it" }
+            reasoning.isNotBlank() -> reasoning.toString()
+            else -> "Done."
+        }
+        return body to (error != null)
+    }
+
+    private suspend fun openCodeHasError(omoSessionId: String, sid: String): Boolean =
+        repository.getMessages(omoSessionId).any { it.id.startsWith("oc-$sid-") && it.isError }
+
+    private fun sendOpenCodePrompt(
+        sess: SessionEntity,
+        ws: WorkspaceEntity,
+        promptText: String,
+        mode: AgentMode,
+        model: ModelOption,
+        attachedFiles: List<String>
+    ) {
+        val agent = _openCodeState.value.selectedAgent
+        val effectivePrompt = if (attachedFiles.isNotEmpty()) {
+            "$promptText\n\nAttached workspace files: ${attachedFiles.joinToString(", ") { "@$it" }}"
+        } else {
+            promptText
+        }
+
+        activeTurnJob = viewModelScope.launch {
+            _agentStatus.value = AgentUiStatus(isRunning = true, statusText = "Connecting to OpenCode…")
+            val userMessage = MessageEntity(
+                sessionId = sess.id,
+                role = MessageRole.USER.name,
+                content = promptText,
+                mode = mode.name
+            )
+            repository.addMessage(userMessage)
+            activeOpenCodeTurnStartedAt = userMessage.createdAt + 1
+            activeOpenCodeTurnError = null
+            openCodeTextByMessage.clear()
+            openCodeMessageCreatedAt.clear()
+            openCodeMessageSeq = 0
+            openCodeLastFlushAt = 0L
+            var ocSid: String? = null
+            try {
+                ocSid = withContext(Dispatchers.IO) {
+                    openCodeSessionFor(
+                        omoSessionId = sess.id,
+                        title = promptText.replace("\n", " ").trim(),
+                        model = model,
+                        agent = agent
+                    )
+                }
+                activeOpenCodeSessionId = ocSid
+                activeOpenCodeOmoSessionId = sess.id
+                activeOpenCodeModel = model
+
+                val done = CompletableDeferred<Unit>()
+                openCodeTurnDone = done
+                _agentStatus.value = _agentStatus.value.copy(statusText = "Sending to OpenCode…")
+                withContext(Dispatchers.IO) { openCodeClient.prompt(ocSid, effectivePrompt) }
+                _agentStatus.value = _agentStatus.value.copy(statusText = "Thinking…")
+                withTimeoutOrNull(15 * 60 * 1000L) { done.await() }
+                if (!isActive) return@launch
+
+                _agentStatus.value = _agentStatus.value.copy(statusText = "Saving response…")
+                withContext(Dispatchers.IO) {
+                    persistOpenCodeAssistantMessages(sess.id, ocSid, model)
+                }
+                val failedError = activeOpenCodeTurnError
+                if (failedError != null && !openCodeHasError(sess.id, ocSid)) {
+                    repository.addMessage(
+                        MessageEntity(
+                            sessionId = sess.id,
+                            role = MessageRole.ASSISTANT.name,
+                            content = "OpenCode error: $failedError",
+                            mode = mode.name,
+                            providerName = "OpenCode",
+                            modelName = model.id,
+                            isError = true,
+                            createdAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                repository.addMessage(
+                    MessageEntity(
+                        sessionId = sess.id,
+                        role = MessageRole.ASSISTANT.name,
+                        content = "OpenCode error: ${e.message ?: "request failed"}",
+                        mode = mode.name,
+                        providerName = "OpenCode",
+                        modelName = model.id,
+                        isError = true
+                    )
+                )
+                _openCodeState.update { it.copy(error = e.message ?: "OpenCode request failed") }
+            } finally {
+                if (activeOpenCodeSessionId == ocSid) {
+                    activeOpenCodeSessionId = null
+                    activeOpenCodeOmoSessionId = null
+                    activeOpenCodeModel = null
+                    openCodeTurnDone = null
+                }
+                _agentStatus.value = AgentUiStatus(isRunning = false)
+                if (isActive) refreshFiles(ws)
+            }
+        }
     }
 
     fun sendPrompt(
@@ -280,6 +787,7 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 "/clear" -> {
                     activeSession.value?.let { sess ->
+                        clearOpenCodeMapping(sess.id)
                         viewModelScope.launch { repository.clearSessionMessages(sess.id) }
                     }
                     return
@@ -325,6 +833,16 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
 
         val attached = _attachedFiles.value
         _attachedFiles.value = emptyList()
+
+        val openCodeModel = _openCodeState.value.selectedModel
+        if (openCodeModel != null) {
+            if (!_openCodeState.value.serverReady) {
+                showToast("OpenCode server band hai — Settings → OpenCode Start Servers")
+                return
+            }
+            sendOpenCodePrompt(sess, ws, promptText, mode, openCodeModel, attached)
+            return
+        }
 
         activeTurnJob = viewModelScope.launch {
             val allEnabled = providers.value.filter { it.isEnabled }
@@ -392,6 +910,34 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun stopAgentRun() {
+        val ocSid = activeOpenCodeSessionId
+        if (ocSid != null && activeTurnJob?.isActive == true) {
+            val omoSessionId = activeOpenCodeOmoSessionId ?: activeSession.value?.id
+            activeTurnJob?.cancel()
+            activeTurnJob = null
+            openCodeTurnDone?.complete(Unit)
+            openCodeTurnDone = null
+            activeOpenCodeSessionId = null
+            activeOpenCodeOmoSessionId = null
+            openCodeTextByMessage.clear()
+            _agentStatus.value = AgentUiStatus(isRunning = false)
+            viewModelScope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) { openCodeClient.interrupt(ocSid) }
+                }
+                if (omoSessionId != null) {
+                    repository.addMessage(
+                        MessageEntity(
+                            sessionId = omoSessionId,
+                            role = MessageRole.SYSTEM.name,
+                            content = "Execution stopped by user."
+                        )
+                    )
+                }
+            }
+            return
+        }
+
         approvalDeferred?.complete(AgentOrchestrator.ApprovalDecision.DENY)
         approvalDeferred = null
         questionDeferred?.complete("User cancelled.")
@@ -1050,6 +1596,7 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun switchProviderModel(provider: ProviderConfigEntity, model: FetchedModelInfo) {
+        clearSelectedOpenCodeModel()
         viewModelScope.launch {
             val updated = provider.copy(
                 modelId = model.id,

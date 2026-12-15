@@ -5,13 +5,16 @@ import android.graphics.Color
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,22 +33,47 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.runtime.IdeRuntime
+
+/**
+ * VS Code (code-server) is opened as a full-screen overlay from Chat/Settings
+ * instead of occupying its own bottom-navigation page.
+ */
+@Composable
+fun VsCodeFullScreenDialog(onClose: () -> Unit) {
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        VsCodeScreen(onClose = onClose)
+    }
+}
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun VsCodeScreen() {
+fun VsCodeScreen(onClose: () -> Unit = {}) {
     val context = LocalContext.current
     val state by IdeRuntime.state.collectAsState()
     var showSetup by remember { mutableStateOf(false) }
     // Holder avoids recomposition when the WebView instance is attached.
     val webViewHolder = remember { arrayOfNulls<WebView>(1) }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -78,6 +106,7 @@ fun VsCodeScreen() {
                     Text(if (state.rootfsInstalled) "Start" else "Install & Start")
                 }
             }
+            TextButton(onClick = onClose) { Text("Close") }
         }
 
         state.lastError?.takeIf { it.isNotBlank() }?.let { err ->
@@ -85,14 +114,15 @@ fun VsCodeScreen() {
                 text = "Error: $err",
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                modifier = Modifier.padding(vertical = 2.dp)
             )
         }
 
         if (!state.codeServerRunning) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -109,7 +139,9 @@ fun VsCodeScreen() {
             }
         } else {
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 factory = { ctx ->
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
