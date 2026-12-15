@@ -1,0 +1,55 @@
+name: Build runtime rootfs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docker/rootfs/**"
+      - ".github/workflows/rootfs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rootfs:
+    name: Build arm64 rootfs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build rootfs image (linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./docker/rootfs
+          platforms: linux/arm64
+          tags: omo-code-rootfs:latest
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Export rootfs tarball
+        run: |
+          set -euo pipefail
+          docker create --name rf omo-code-rootfs:latest
+          docker export rf | gzip -6 > rootfs-arm64.tar.gz
+          docker rm rf
+          ls -lh rootfs-arm64.tar.gz
+
+      - name: Publish rolling rootfs release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release view rootfs-latest --repo "$REPO" >/dev/null 2>&1 || \
+            gh release create rootfs-latest --repo "$REPO" \
+              --title "Runtime rootfs (latest)" \
+              --notes "Rolling arm64 Ubuntu 24.04 rootfs for Omo Code (Node 24 + OpenCode v2 + code-server). Downloaded automatically by the app on first run."
+          gh release upload rootfs-latest rootfs-arm64.tar.gz --repo "$REPO" --clobber

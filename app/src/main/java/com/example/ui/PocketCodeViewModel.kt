@@ -53,8 +53,10 @@ import java.util.UUID
 
 enum class AppDestination(val route: String, val label: String) {
     CODE("code", "Chat"),
+    OPENCODE("opencode", "OpenCode"),
     FILES("files", "Changes"),
     TERMINAL("terminal", "Terminal"),
+    VSCODE("vscode", "VS Code"),
     PROVIDERS("providers", "Keys")
 }
 

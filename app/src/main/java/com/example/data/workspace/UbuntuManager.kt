@@ -58,7 +58,8 @@ class UbuntuManager(
         .followSslRedirects(true)
         .build()
 
-    private val setupMutex = Mutex()
+    private val setupMutex: Mutex
+        get() = SETUP_MUTEX
 
     @Volatile
     private var cancelRequested = false
@@ -78,7 +79,7 @@ class UbuntuManager(
         get() = File(context.filesDir, "ubuntu_downloads").apply { mkdirs() }
 
     private val markerFile: File
-        get() = File(rootfsDir, ".omo_ubuntu_v4")
+        get() = File(rootfsDir, ".omo_ubuntu_v5")
 
     private val toolsReadyMarker: File
         get() = File(rootfsDir, ".omo_tools_ready")
@@ -201,7 +202,7 @@ class UbuntuManager(
                             extractCompressedTar(rawIn, rootfsDir, onStateChange, onProgress)
                         }
                         configureBaseRootfs()
-                        markerFile.writeText("ubuntu-24.04-v4-${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}")
+                        markerFile.writeText("ubuntu-24.04-v5-${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}")
                         // Free ~30 MB cache once verified extracted
                         archiveFile.delete()
                         File(downloadsDir, "ubuntu-base-$arch.tar.gz.meta").delete()
@@ -209,7 +210,7 @@ class UbuntuManager(
 
                     if (!markerFile.exists()) {
                         configureBaseRootfs()
-                        markerFile.writeText("ubuntu-24.04-v4-${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}")
+                        markerFile.writeText("ubuntu-24.04-v5-${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}")
                     }
                 }
 
@@ -532,13 +533,22 @@ class UbuntuManager(
     }
 
     private fun discoverUbuntuBaseUrls(arch: String): List<String> {
+        // Prebuilt Ubuntu 24.04 runtime with Node 24 + OpenCode v2 + code-server
+        // (Dockerfile: docker/rootfs/Dockerfile, published by .github/workflows/rootfs.yml).
+        val prebuilt = if (arch == "arm64") {
+            listOf(
+                "https://github.com/khalidwakid95-design/Omo-Code-/releases/download/rootfs-latest/rootfs-arm64.tar.gz"
+            )
+        } else {
+            emptyList()
+        }
         val baseDir = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/"
         val fallback = listOf(
             "${baseDir}ubuntu-base-24.04.5-base-$arch.tar.gz",
             "${baseDir}ubuntu-base-24.04.4-base-$arch.tar.gz",
             "${baseDir}ubuntu-base-24.04.3-base-$arch.tar.gz"
         )
-        return runCatching {
+        val official = runCatching {
             val req = Request.Builder()
                 .url(baseDir)
                 .header("User-Agent", "OmoCode/1.0 (Android)")
@@ -551,6 +561,7 @@ class UbuntuManager(
                 if (found.isNotEmpty()) (found + fallback).distinct() else fallback
             }
         }.getOrDefault(fallback)
+        return (prebuilt + official).distinct()
     }
 
     private fun isValidGzipFile(file: File): Boolean = runCatching {
@@ -1067,6 +1078,10 @@ class UbuntuManager(
     }
 
     companion object {
+        // Shared across UbuntuManager instances (ViewModel terminal, IdeService, etc.)
+        // so a rootfs download/extraction never runs twice concurrently.
+        private val SETUP_MUTEX = Mutex()
+
         fun formatMb(bytes: Long): String {
             val mb = bytes.coerceAtLeast(0L) / (1024.0 * 1024.0)
             return String.format(Locale.US, "%.1f MB", mb)

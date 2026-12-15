@@ -73,6 +73,9 @@ import com.example.data.workspace.UbuntuSetupPhase
 import com.example.ui.AppDestination
 import com.example.ui.PocketCodeViewModel
 import com.example.ui.components.SessionsDrawerSheet
+import com.example.runtime.IdeRuntime
+import com.example.ui.OpenCodeScreen
+import com.example.ui.VsCodeScreen
 import com.example.ui.screens.CodeWorkspaceScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.ProvidersAnalyticsScreen
@@ -82,6 +85,12 @@ import com.example.ui.theme.PocketCodeTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        IdeRuntime.init(applicationContext)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+            }
+        }
         runCatching {
             enableEdgeToEdge(
                 statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -425,6 +434,14 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                             onShowToast = viewModel::showToast,
                             onNavigate = navigateTo
                         )
+                    }
+
+                    composable(AppDestination.OPENCODE.route) {
+                        OpenCodeScreen()
+                    }
+
+                    composable(AppDestination.VSCODE.route) {
+                        VsCodeScreen()
                     }
 
                     composable(AppDestination.FILES.route) {
