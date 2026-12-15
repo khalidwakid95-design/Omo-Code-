@@ -419,7 +419,7 @@ object IdeRuntime {
             }
         }.apply {
             isDaemon = true
-            name = "log-$name"
+            setName("log-$name")
             start()
         }
 
@@ -432,7 +432,7 @@ object IdeRuntime {
             }
         }.apply {
             isDaemon = true
-            name = "wait-$name"
+            setName("wait-$name")
             start()
         }
         return process
