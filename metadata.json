@@ -1,0 +1,6 @@
+{
+  "name": "Omo Code",
+  "description": "Touch-first mobile AI coding environment with Chat, Plan, and Agent modes, multi-provider API key pooling with live model fetching & Free Model Mode, local device workspaces, built-in Ubuntu 24.04 terminal (apt, pkg, Python 3.12), and interactive data analysis tables.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
