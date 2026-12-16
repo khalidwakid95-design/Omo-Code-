@@ -447,7 +447,7 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                             onOpenSetup = { showIdeSetup = true },
                             onOpenKiloCli = { showKiloCli = true },
                             onNavigate = navigateTo,
-                            viewModel = vm
+                            viewModel = viewModel
                         )
                     }
 
