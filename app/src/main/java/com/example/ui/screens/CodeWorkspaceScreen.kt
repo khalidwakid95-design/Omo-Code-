@@ -113,6 +113,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RoseError
 import com.example.ui.theme.TerracottaPrimary
 import com.example.ui.theme.VioletPlan
+import com.example.ui.PocketCodeViewModel
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -167,7 +168,8 @@ fun CodeWorkspaceScreen(
     onStartRuntime: () -> Unit,
     onOpenSetup: () -> Unit,
     onOpenKiloCli: () -> Unit,
-    onNavigate: (AppDestination) -> Unit
+    onNavigate: (AppDestination) -> Unit,
+    viewModel: PocketCodeViewModel
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
     var showSlashMenu by remember { mutableStateOf(false) }
@@ -1127,8 +1129,7 @@ fun CodeWorkspaceScreen(
                                         text = { Text(level.capitalize()) },
                                         onClick = {
                                             viewModel.setEffortLevel(level)
-                                        },
-                                        selected = viewModel.getEffortLevel() == level
+                                        }
                                     )
                                 }
                             }

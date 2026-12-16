@@ -446,7 +446,8 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                             onStartRuntime = { IdeRuntime.startService(context) },
                             onOpenSetup = { showIdeSetup = true },
                             onOpenKiloCli = { showKiloCli = true },
-                            onNavigate = navigateTo
+                            onNavigate = navigateTo,
+                            viewModel = vm
                         )
                     }
 
