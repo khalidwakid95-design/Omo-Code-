@@ -278,7 +278,6 @@ fun IdeSetupContent(
                 OutlinedButton(
                     onClick = { IdeRuntime.stopService(context) },
                     enabled = state.openCodeRunning || state.kiloCliRunning || state.starting,
-                    enabled = state.openCodeRunning || state.kiloCliRunning || state.starting,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("Stop Servers")
