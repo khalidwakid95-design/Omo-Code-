@@ -193,8 +193,6 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
     private var openCodeLastFlushAt = 0L
     private var freeLimitRetried = false
     private var pendingFreeLimitRetry: Pair<String, AgentMode>? = null
-    private var freeLimitRetried = false
-    private var pendingFreeLimitRetry: Pair<String, AgentMode>? = null
 
     private var activeTurnJob: Job? = null
     private var ubuntuBootstrapJob: Job? = null
