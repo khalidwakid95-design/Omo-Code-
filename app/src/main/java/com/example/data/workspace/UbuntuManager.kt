@@ -533,7 +533,7 @@ class UbuntuManager(
     }
 
     private fun discoverUbuntuBaseUrls(arch: String): List<String> {
-        // Prebuilt Ubuntu 24.04 runtime with Node 24 + OpenCode v2 + code-server
+        // Prebuilt Ubuntu 24.04 runtime with Node 24 + OpenCode v2 + Kilo Code CLI
         // (Dockerfile: docker/rootfs/Dockerfile, published by .github/workflows/rootfs.yml).
         val prebuilt = if (arch == "arm64") {
             listOf(

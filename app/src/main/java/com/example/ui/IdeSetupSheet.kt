@@ -45,12 +45,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun IdeSetupSheet(
     onDismiss: () -> Unit,
-    onOpenVsCode: (() -> Unit)? = null
+    onOpenKiloCli: (() -> Unit)? = null
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         IdeSetupContent(
             scrollable = true,
-            onOpenVsCode = onOpenVsCode?.let { open ->
+            onOpenKiloCli = onOpenKiloCli?.let { open ->
                 {
                     onDismiss()
                     open()
@@ -66,7 +66,7 @@ fun IdeSetupContent(
     scrollable: Boolean = true,
     horizontalPadding: Dp = 18.dp,
     bottomPadding: Dp = 28.dp,
-    onOpenVsCode: (() -> Unit)? = null
+    onOpenKiloCli: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -199,7 +199,7 @@ fun IdeSetupContent(
             }
         }
 
-        // VS Code component card
+        // Kilo Code CLI component card
         Card(Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(12.dp),
@@ -210,23 +210,23 @@ fun IdeSetupContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("VS Code (code-server)", fontWeight = FontWeight.Bold)
+                        Text("Kilo Code CLI", fontWeight = FontWeight.Bold)
                         Text(
-                            if (state.rootfsInstalled) "Installed ✓ · WebView me editor"
+                            if (state.rootfsInstalled) "Installed ✓ · CLI coding assistant"
                             else "Not downloaded yet",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Text(
-                        if (state.codeServerRunning) "Running ✓" else "Stopped",
+                        if (state.kiloCliRunning) "Running ✓" else "Stopped",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (state.codeServerRunning) MaterialTheme.colorScheme.primary
+                        color = if (state.kiloCliRunning) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
-                    "Server: 127.0.0.1:${IdeRuntime.CODE_SERVER_PORT} · folder /workspace",
+                    "Server: 127.0.0.1:${IdeRuntime.KILO_CLI_PORT} · folder /workspace",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -239,26 +239,26 @@ fun IdeSetupContent(
                         Text(
                             when {
                                 state.setupActive -> "Downloading runtime…"
-                                else -> "Download & Install VS Code"
+                                else -> "Download & Install Kilo CLI"
                             }
                         )
                     }
-                } else if (onOpenVsCode != null) {
+                } else if (onOpenKiloCli != null) {
                     OutlinedButton(
-                        onClick = onOpenVsCode,
+                        onClick = onOpenKiloCli,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Open VS Code")
+                        Text("Open Kilo CLI")
                     }
                 }
             }
         }
 
         if (!state.rootfsInstalled) {
-            Text(
-                "OpenCode aur VS Code dono ek hi Ubuntu 24.04 runtime (~600 MB download, " +
+             Text(
+                "OpenCode aur Kilo Code CLI dono ek hi Ubuntu 24.04 runtime (~600 MB download, " +
                     "~2 GB extracted space) me aate hain — ek baar download dono install kar deta hai. " +
-                    "Rootfs me Node 24, OpenCode v2 aur code-server pehle se hain.",
+                    "Rootfs me Node 24, OpenCode v2 aur Kilo CLI pehle se hain.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -267,17 +267,18 @@ fun IdeSetupContent(
                 Button(
                     onClick = { IdeRuntime.startService(context) },
                     enabled = !state.starting &&
-                        !(state.openCodeRunning && state.codeServerRunning),
+                        !(state.openCodeRunning && state.kiloCliRunning),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        if (state.openCodeRunning && state.codeServerRunning) "Running"
+                        if (state.openCodeRunning && state.kiloCliRunning) "Running"
                         else "Start Servers"
                     )
                 }
                 OutlinedButton(
                     onClick = { IdeRuntime.stopService(context) },
-                    enabled = state.openCodeRunning || state.codeServerRunning || state.starting,
+                    enabled = state.openCodeRunning || state.kiloCliRunning || state.starting,
+                    enabled = state.openCodeRunning || state.kiloCliRunning || state.starting,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("Stop Servers")

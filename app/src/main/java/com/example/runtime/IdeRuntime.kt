@@ -34,7 +34,7 @@ data class IdeRuntimeState(
     val downloadFraction: Float? = null,
     val starting: Boolean = false,
     val openCodeRunning: Boolean = false,
-    val codeServerRunning: Boolean = false,
+    val kiloCliRunning: Boolean = false,
     val lastError: String? = null,
     val logs: List<String> = emptyList(),
     val workspaceId: String? = null,
@@ -42,7 +42,7 @@ data class IdeRuntimeState(
 )
 
 /**
- * Runs OpenCode (v2 HTTP API) and code-server inside the app's built-in
+ * Runs OpenCode (v2 HTTP API) and Kilo Code CLI inside the app's built-in
  * Ubuntu 24.04 PRoot environment (see UbuntuManager).
  *
  * Both servers bind to 127.0.0.1 and serve the active Omo Code workspace
@@ -50,7 +50,7 @@ data class IdeRuntimeState(
  */
 object IdeRuntime {
     const val OPENCODE_PORT = 4096
-    const val CODE_SERVER_PORT = 8080
+    const val KILO_CLI_PORT = 3456
     const val WORKSPACE_GUEST = "/workspace"
 
     private const val PREFS_NAME = "omo_ide_runtime"
@@ -91,26 +91,6 @@ object IdeRuntime {
   }
 }"""
 
-    private const val LITE_CODE_SERVER_SETTINGS = """{
-  "workbench.startupEditor": "none",
-  "workbench.tips.enabled": false,
-  "workbench.welcomePage.walkthroughs.openOnInstall": false,
-  "extensions.autoUpdate": false,
-  "extensions.autoCheckUpdates": false,
-  "telemetry.telemetryLevel": "off",
-  "update.mode": "none",
-  "editor.minimap.enabled": false,
-  "editor.renderWhitespace": "none",
-  "workbench.layoutControl.enabled": false,
-  "window.commandCenter": false,
-  "files.watcherExclude": {
-    "**/.git/objects/**": true,
-    "**/node_modules/**": true,
-    "**/.gradle/**": true
-  },
-  "search.followSymlinks": false
-}"""
-
     private lateinit var appContext: Context
     private lateinit var ubuntuManager: UbuntuManager
 
@@ -125,7 +105,7 @@ object IdeRuntime {
     private var opencodeProcess: Process? = null
 
     @Volatile
-    private var codeServerProcess: Process? = null
+    private var kiloCliProcess: Process? = null
 
     private val _state = MutableStateFlow(IdeRuntimeState())
     val state: StateFlow<IdeRuntimeState> = _state.asStateFlow()
@@ -215,7 +195,7 @@ object IdeRuntime {
 
     /**
      * Ensures the runtime rootfs is extracted (downloading the prebuilt rootfs
-     * release asset on first run), then starts OpenCode and code-server.
+     * release asset on first run), then starts OpenCode and Kilo Code CLI.
      */
     suspend fun startServers() {
         if (!::appContext.isInitialized) return
@@ -245,7 +225,7 @@ object IdeRuntime {
                     val rootfs = ubuntuManager.rootfsDir
                     val missing = buildList {
                         if (!hasOpenCodeBinary(rootfs)) add("OpenCode")
-                        if (!hasCodeServerBinary(rootfs)) add("code-server")
+                        if (!hasKiloCliBinary(rootfs)) add("Kilo CLI")
                     }
                     if (missing.isNotEmpty()) {
                         throw IllegalStateException(
@@ -278,31 +258,34 @@ object IdeRuntime {
                             )
                         )
                     }
-                    if (codeServerProcess?.isAlive != true) {
-                        codeServerProcess = launchGuest(
-                            name = "code-server",
-                            command = "exec /usr/local/bin/code-server " +
-                                "--bind-addr 127.0.0.1:$CODE_SERVER_PORT " +
-                                "--auth none --disable-telemetry --disable-update-check $WORKSPACE_GUEST",
+                    if (kiloCliProcess?.isAlive != true) {
+                        kiloCliProcess = launchGuest(
+                            name = "kilo-cli",
+                            command = "exec /usr/local/bin/kilo serve " +
+                                "--host 127.0.0.1 --port $KILO_CLI_PORT " +
+                                "--workspace $WORKSPACE_GUEST",
                             bindDir = bindDir,
-                            extraEnv = mapOf("SHELL" to "/bin/bash")
+                            extraEnv = mapOf(
+                                "SHELL" to "/bin/bash",
+                                "KILO_API_KEY" to kiloApiKey()
+                            )
                         )
                     }
                 }
 
                 val ocProcess = opencodeProcess
-                val csProcess = codeServerProcess
+                val kcProcess = kiloCliProcess
                 val ocOk = waitForPort(OPENCODE_PORT, ocProcess, 120_000L) &&
                     ocProcess?.isAlive == true && !stopRequested
-                val csOk = waitForPort(CODE_SERVER_PORT, csProcess, 120_000L) &&
-                    csProcess?.isAlive == true && !stopRequested
+                val kcOk = waitForPort(KILO_CLI_PORT, kcProcess, 120_000L) &&
+                    kcProcess?.isAlive == true && !stopRequested
 
                 if (stopRequested) {
                     _state.update {
                         it.copy(
                             starting = false,
                             openCodeRunning = false,
-                            codeServerRunning = false,
+                            kiloCliRunning = false,
                             lastError = null
                         )
                     }
@@ -313,11 +296,11 @@ object IdeRuntime {
                     it.copy(
                         starting = false,
                         openCodeRunning = ocOk,
-                        codeServerRunning = csOk,
+                        kiloCliRunning = kcOk,
                         lastError = when {
-                            !ocOk && !csOk -> "Servers start nahi hue — logs check karein"
+                            !ocOk && !kcOk -> "Servers start nahi hue — logs check karein"
                             !ocOk -> "OpenCode server start nahi hua — logs check karein"
-                            !csOk -> "VS Code (code-server) start nahi hua — logs check karein"
+                            !kcOk -> "Kilo CLI start nahi hua — logs check karein"
                             else -> null
                         }
                     )
@@ -331,8 +314,8 @@ object IdeRuntime {
                         rootfsInstalled = ubuntuManager.isFullyReady(),
                         openCodeRunning = opencodeProcess?.isAlive == true &&
                             portOpen(OPENCODE_PORT),
-                        codeServerRunning = codeServerProcess?.isAlive == true &&
-                            portOpen(CODE_SERVER_PORT),
+                        kiloCliRunning = kiloCliProcess?.isAlive == true &&
+                            portOpen(KILO_CLI_PORT),
                         lastError = e.message ?: "Failed to start servers"
                     )
                 }
@@ -350,7 +333,7 @@ object IdeRuntime {
             it.copy(
                 starting = false,
                 openCodeRunning = false,
-                codeServerRunning = false,
+                kiloCliRunning = false,
                 setupActive = false,
                 lastError = null
             )
@@ -391,10 +374,10 @@ object IdeRuntime {
         File(rootfs, "usr/local/bin/opencode").exists() ||
             File(rootfs, "root/.opencode/bin/opencode").exists()
 
-    private fun hasCodeServerBinary(rootfs: File): Boolean =
-        File(rootfs, "usr/local/bin/code-server").exists() ||
-            File(rootfs, "usr/local/lib/node_modules/code-server/bin/code-server").exists() ||
-            File(rootfs, "usr/local/lib/node_modules/code-server/out/node/entry.js").exists()
+    private fun hasKiloCliBinary(rootfs: File): Boolean =
+        File(rootfs, "usr/local/bin/kilo").exists() ||
+            File(rootfs, "root/.npm-global/bin/kilo").exists() ||
+            File(rootfs, "usr/local/lib/node_modules/@kilocode/cli/bin/kilo").exists()
 
     private suspend fun ensureRootfsInternal() {
         val result = ubuntuManager.ensureExtracted(
@@ -485,7 +468,6 @@ object IdeRuntime {
         }.onFailure { err ->
             appendLog("setup", "Config write failed: ${err.message}")
         }
-        writeCodeServerSettings()
     }
 
     /**
@@ -508,44 +490,9 @@ object IdeRuntime {
         }
     }
 
-    /** Lean code-server settings (lite mode by default) inside the rootfs. */
-    private fun writeCodeServerSettings() {
-        runCatching {
-            val userDir = File(
-                ubuntuManager.rootfsDir,
-                "root/.local/share/code-server/User"
-            ).apply { mkdirs() }
-            val target = File(userDir, "settings.json")
-            val lite = prefs.getBoolean("vscode_lite_mode", true)
-            if (lite || !target.exists()) {
-                val base = JSONObject(LITE_CODE_SERVER_SETTINGS)
-                if (target.exists()) {
-                    runCatching { JSONObject(target.readText()) }
-                        .getOrNull()
-                        ?.let { existing ->
-                            existing.keys().forEach { key ->
-                                if (!base.has(key)) base.put(key, existing.get(key))
-                            }
-                        }
-                }
-                target.writeText(base.toString(2))
-                appendLog("setup", "code-server settings written (lite=${lite})")
-            }
-            File(ubuntuManager.rootfsDir, "root/.local/share/code-server/extensions")
-                .apply { mkdirs() }
-        }.onFailure { err ->
-            appendLog("setup", "code-server settings failed: ${err.message}")
-        }
-    }
-
-    fun setVsCodeLiteMode(enabled: Boolean) {
-        prefs.edit().putBoolean("vscode_lite_mode", enabled).apply()
-        if (::appContext.isInitialized) writeCodeServerSettings()
-    }
-
     /**
      * Runs a shell command inside the PRoot guest against the active workspace
-     * and returns its combined stdout/stderr. Used for extension installs and
+     * and returns its combined stdout/stderr. Used for CLI installs and
      * other runtime maintenance from the native UI.
      */
     suspend fun runGuestCommand(command: String, timeoutMs: Long = 180_000L): Result<String> =
@@ -580,13 +527,15 @@ object IdeRuntime {
             }
         }
 
-    fun installExtension(extensionId: String): Result<String> {
-        val id = extensionId.trim()
-        if (id.isBlank()) return Result.failure(IllegalArgumentException("Extension id required"))
-        val cmd = "code-server --install-extension ${id.replace("\"", "")} " +
-            "--extensions-dir /root/.local/share/code-server/extensions 2>&1"
-        val result = runBlocking { runGuestCommand(cmd, timeoutMs = 240_000L) }
+    fun installKiloCli(): Result<String> {
+        val cmd = "npm install -g @kilocode/cli 2>&1"
+        val result = runBlocking { runGuestCommand(cmd, timeoutMs = 300_000L) }
         return result
+    }
+
+    fun runKiloCommand(args: String, timeoutMs: Long = 180_000L): Result<String> {
+        val cmd = "kilo $args 2>&1"
+        return runBlocking { runGuestCommand(cmd, timeoutMs) }
     }
 
     private fun launchGuest(
@@ -648,8 +597,8 @@ object IdeRuntime {
                 "opencode" -> if (opencodeProcess === process) {
                     st.copy(openCodeRunning = false)
                 } else st
-                "code-server" -> if (codeServerProcess === process) {
-                    st.copy(codeServerRunning = false)
+                "kilo-cli" -> if (kiloCliProcess === process) {
+                    st.copy(kiloCliRunning = false)
                 } else st
                 else -> st
             }
@@ -658,10 +607,10 @@ object IdeRuntime {
 
     private fun stopProcessesLocked() {
         val oc = opencodeProcess
-        val cs = codeServerProcess
+        val kc = kiloCliProcess
         opencodeProcess = null
-        codeServerProcess = null
-        listOf(oc, cs).forEach { proc ->
+        kiloCliProcess = null
+        listOf(oc, kc).forEach { proc ->
             if (proc != null) {
                 runCatching { proc.destroy() }
             }

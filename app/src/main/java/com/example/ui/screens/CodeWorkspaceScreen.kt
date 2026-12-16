@@ -166,7 +166,7 @@ fun CodeWorkspaceScreen(
     onSelectOpenCodeModel: (ModelOption?) -> Unit,
     onStartRuntime: () -> Unit,
     onOpenSetup: () -> Unit,
-    onOpenVsCode: () -> Unit,
+    onOpenKiloCli: () -> Unit,
     onNavigate: (AppDestination) -> Unit
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -679,8 +679,8 @@ fun CodeWorkspaceScreen(
                             modifier = Modifier
                                 .height(38.dp)
                                 .clip(CircleShape)
-                                .clickable { onOpenVsCode() }
-                                .testTag("vscode_button")
+                                .clickable { onOpenKiloCli() }
+                                .testTag("kilocli_button")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp),

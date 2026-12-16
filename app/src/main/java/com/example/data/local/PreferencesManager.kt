@@ -22,7 +22,7 @@ data class AppPreferences(
     val activeSessionId: String = "",
     val activeWorkspaceId: String = "",
     val freeModelMode: Boolean = false,
-    val vsCodeLiteMode: Boolean = true,
+    val kiloCliInstalled: Boolean = false,
     val freeAiAutoFallback: Boolean = true,
     val kiloApiKey: String = "",
     val installedExtensions: String = ""
@@ -39,7 +39,7 @@ class PreferencesManager(private val context: Context) {
         val ACTIVE_SESSION_ID = stringPreferencesKey("active_session_id")
         val ACTIVE_WORKSPACE_ID = stringPreferencesKey("active_workspace_id")
         val FREE_MODEL_MODE = booleanPreferencesKey("free_model_mode")
-        val VSCODE_LITE_MODE = booleanPreferencesKey("vscode_lite_mode")
+        val KILO_CLI_INSTALLED = booleanPreferencesKey("kilo_cli_installed")
         val FREE_AI_AUTO_FALLBACK = booleanPreferencesKey("free_ai_auto_fallback")
         val KILO_API_KEY = stringPreferencesKey("kilo_api_key")
         val INSTALLED_EXTENSIONS = stringPreferencesKey("installed_extensions")
@@ -60,7 +60,7 @@ class PreferencesManager(private val context: Context) {
             activeSessionId = prefs[Keys.ACTIVE_SESSION_ID] ?: "",
             activeWorkspaceId = prefs[Keys.ACTIVE_WORKSPACE_ID] ?: "",
             freeModelMode = prefs[Keys.FREE_MODEL_MODE] ?: false,
-            vsCodeLiteMode = prefs[Keys.VSCODE_LITE_MODE] ?: true,
+            kiloCliInstalled = prefs[Keys.KILO_CLI_INSTALLED] ?: false,
             freeAiAutoFallback = prefs[Keys.FREE_AI_AUTO_FALLBACK] ?: true,
             kiloApiKey = prefs[Keys.KILO_API_KEY] ?: "",
             installedExtensions = prefs[Keys.INSTALLED_EXTENSIONS] ?: ""
@@ -106,8 +106,8 @@ class PreferencesManager(private val context: Context) {
         context.dataStore.edit { it[Keys.FREE_MODEL_MODE] = enabled }
     }
 
-    suspend fun setVsCodeLiteMode(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.VSCODE_LITE_MODE] = enabled }
+    suspend fun setKiloCliInstalled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.KILO_CLI_INSTALLED] = enabled }
     }
 
     suspend fun setFreeAiAutoFallback(enabled: Boolean) {

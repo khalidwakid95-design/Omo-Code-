@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,7 +13,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -23,20 +24,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppPreferences
 import com.example.ui.IdeSetupContent
-
-private val QUICK_EXTENSIONS = listOf(
-    "ms-python.python" to "Python",
-    "vscode-icons-team.vscode-icons" to "Icons",
-    "esbenp.prettier-vscode" to "Prettier",
-    "dbaeumer.vscode-eslint" to "ESLint",
-    "eamodio.gitlens" to "GitLens",
-    "bradlc.vscode-tailwindcss" to "Tailwind"
-)
 
 @Composable
 fun SettingsScreen(
@@ -47,13 +40,17 @@ fun SettingsScreen(
     onToggleAskFolder: (Boolean) -> Unit,
     onToggleMultiKeyFailover: (Boolean) -> Unit,
     onToggleFreeModelMode: (Boolean) -> Unit,
-    onToggleVsCodeLite: (Boolean) -> Unit,
     onToggleFreeFallback: (Boolean) -> Unit,
     onKiloKeySaved: (String) -> Unit,
     onActivateKiloFree: () -> Unit,
-    onInstallExtension: (String) -> Unit,
-    onOpenVsCode: () -> Unit
+    onInstallKiloCli: () -> Unit,
+    onRunKiloCommand: (String) -> Unit,
+    onOpenKiloSignup: () -> Unit,
+    onOpenKiloCli: () -> Unit
 ) {
+    val context = LocalContext.current
+    var cliCommand by remember { mutableStateOf("") }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -110,71 +107,70 @@ fun SettingsScreen(
                 initialKey = preferences.kiloApiKey,
                 onSave = onKiloKeySaved
             )
-        }
-
-        // ---------- VS Code ----------
-        SettingsSection(title = "VS Code (lightweight)") {
-            SettingsToggle(
-                title = "Lite mode",
-                subtitle = "Kam memory: minimap/watchers off, tips aur welcome page band. " +
-                    "Editor full screen me Chat se khulta hai.",
-                checked = preferences.vsCodeLiteMode,
-                onCheckedChange = onToggleVsCodeLite
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onOpenVsCode, modifier = Modifier.weight(1f)) {
-                    Text("Open VS Code")
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onOpenKiloSignup,
+                    modifier = Modifier.weight(1f)
+                ) { Text("Browser Signup") }
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://app.kilo.ai")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }.onFailure { }
+                    }
+                ) { Text("Kilo Website") }
             }
         }
 
-        // ---------- Extensions ----------
-        SettingsSection(title = "VS Code extensions") {
+        // ---------- Kilo Code CLI ----------
+        SettingsSection(title = "Kilo Code CLI (bina VS Code)") {
             Text(
-                "Extensions runtime ke andar install hoti hain aur native UI se trigger hoti hain. " +
-                    "Extension ka VS Code Marketplace ID daalein.",
+                "Kilo Code CLI ek lightweight coding assistant hai jo free models deta hai. " +
+                    "VS Code ki zaroorat nahi — CLI seedha terminal se chalta hai.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            ExtensionInstallField(onInstall = onInstallExtension)
-            val installed = preferences.installedExtensions
-                .split(',')
-                .map { it.trim() }
-                .filter { it.isNotBlank() }
-            if (installed.isEmpty()) {
-                Text(
-                    "(abhi koi extension install nahi)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Text(
-                    "Installed: " + installed.joinToString(", "),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onInstallKiloCli,
+                    modifier = Modifier.weight(1f)
+                ) { Text("Install Kilo CLI") }
+                Button(
+                    onClick = onOpenKiloCli,
+                    modifier = Modifier.weight(1f)
+                ) { Text("Open CLI") }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                QUICK_EXTENSIONS.take(3).forEach { (id, label) ->
-                    OutlinedButton(
-                        onClick = { onInstallExtension(id) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text(label) }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                QUICK_EXTENSIONS.drop(3).forEach { (id, label) ->
-                    OutlinedButton(
-                        onClick = { onInstallExtension(id) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text(label) }
-                }
+                OutlinedTextField(
+                    value = cliCommand,
+                    onValueChange = { cliCommand = it },
+                    singleLine = true,
+                    label = { Text("kilo <args>") },
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        if (cliCommand.isNotBlank()) {
+                            onRunKiloCommand(cliCommand.trim())
+                            cliCommand = ""
+                        }
+                    }
+                ) { Text("Run") }
             }
         }
 
@@ -220,7 +216,7 @@ fun SettingsScreen(
             scrollable = false,
             horizontalPadding = 0.dp,
             bottomPadding = 0.dp,
-            onOpenVsCode = onOpenVsCode
+            onOpenKiloCli = onOpenKiloCli
         )
     }
 }
@@ -284,31 +280,5 @@ private fun KiloKeyField(initialKey: String, onSave: (String) -> Unit) {
             modifier = Modifier.weight(1f)
         )
         TextButton(onClick = { onSave(key) }) { Text("Save") }
-    }
-}
-
-@Composable
-private fun ExtensionInstallField(onInstall: (String) -> Unit) {
-    var id by remember { mutableStateOf("") }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        OutlinedTextField(
-            value = id,
-            onValueChange = { id = it },
-            label = { Text("publisher.extension-id") },
-            singleLine = true,
-            modifier = Modifier.weight(1f)
-        )
-        TextButton(
-            onClick = {
-                if (id.isNotBlank()) {
-                    onInstall(id.trim())
-                    id = ""
-                }
-            }
-        ) { Text("Install") }
     }
 }

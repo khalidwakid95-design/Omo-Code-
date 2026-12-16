@@ -77,7 +77,7 @@ import com.example.ui.components.SessionsDrawerSheet
 import com.example.runtime.IdeRuntime
 import com.example.ui.IdeSetupContent
 import com.example.ui.IdeSetupSheet
-import com.example.ui.VsCodeFullScreenDialog
+import com.example.ui.KiloCliDialog
 import com.example.ui.screens.CodeWorkspaceScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.ProvidersAnalyticsScreen
@@ -169,7 +169,7 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
     var showSessionsSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showIdeSetup by remember { mutableStateOf(false) }
-    var showVsCode by remember { mutableStateOf(false) }
+    var showKiloCli by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(toastEvent) {
@@ -445,7 +445,7 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                             onSelectOpenCodeModel = viewModel::selectOpenCodeModel,
                             onStartRuntime = { IdeRuntime.startService(context) },
                             onOpenSetup = { showIdeSetup = true },
-                            onOpenVsCode = { showVsCode = true },
+                            onOpenKiloCli = { showKiloCli = true },
                             onNavigate = navigateTo
                         )
                     }
@@ -521,12 +521,13 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                             onToggleAskFolder = viewModel::setAskFolderAccessPermission,
                             onToggleMultiKeyFailover = viewModel::setMultiKeyFailover,
                             onToggleFreeModelMode = viewModel::setFreeModelMode,
-                            onToggleVsCodeLite = viewModel::setVsCodeLiteMode,
                             onToggleFreeFallback = viewModel::setFreeAiAutoFallback,
                             onKiloKeySaved = viewModel::setKiloApiKey,
                             onActivateKiloFree = viewModel::activateKiloFree,
-                            onInstallExtension = viewModel::installVsCodeExtension,
-                            onOpenVsCode = { showVsCode = true }
+                            onInstallKiloCli = viewModel::installKiloCli,
+                            onRunKiloCommand = viewModel::runKiloCommandFromUi,
+                            onOpenKiloSignup = viewModel::openKiloSignup,
+                            onOpenKiloCli = { showKiloCli = true }
                         )
                     }
                 }
@@ -554,11 +555,11 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
     if (showIdeSetup) {
         IdeSetupSheet(
             onDismiss = { showIdeSetup = false },
-            onOpenVsCode = { showVsCode = true }
+            onOpenKiloCli = { showKiloCli = true }
         )
     }
 
-    if (showVsCode) {
-        VsCodeFullScreenDialog(onClose = { showVsCode = false })
+    if (showKiloCli) {
+        KiloCliDialog(onClose = { showKiloCli = false })
     }
 }

@@ -316,14 +316,50 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun setVsCodeLiteMode(enabled: Boolean) {
+    fun installKiloCli() {
         viewModelScope.launch {
-            prefsManager.setVsCodeLiteMode(enabled)
-            withContext(Dispatchers.IO) { IdeRuntime.setVsCodeLiteMode(enabled) }
-            showToast(
-                if (enabled) "VS Code Lite mode on — kam memory, tez editor"
-                else "VS Code full mode on"
+            showToast("Kilo CLI install ho raha hai…")
+            val result = withContext(Dispatchers.IO) { IdeRuntime.installKiloCli() }
+            result.fold(
+                onSuccess = { output ->
+                    showToast("Kilo CLI install hua ✓")
+                    IdeRuntime.appendLog("kilo", "Install output: ${output.takeLast(200)}")
+                },
+                onFailure = { err ->
+                    showToast("Kilo CLI install failed: ${err.message?.take(140)}")
+                }
             )
+        }
+    }
+
+    fun runKiloCommand(args: String) {
+        viewModelScope.launch {
+            showToast("Kilo command chal raha hai: $args")
+            val result = withContext(Dispatchers.IO) { IdeRuntime.runKiloCommand(args) }
+            result.fold(
+                onSuccess = { output ->
+                    showToast("Kilo command done ✓")
+                    IdeRuntime.appendLog("kilo", "$args: ${output.takeLast(200)}")
+                },
+                onFailure = { err ->
+                    showToast("Kilo command failed: ${err.message?.take(140)}")
+                }
+            )
+        }
+    }
+
+    /** Opens Kilo signup/login in the system browser (Kilo Code style web redirect). */
+    fun openKiloSignup() {
+        viewModelScope.launch {
+            val context = application.applicationContext
+            runCatching {
+                context.startActivity(
+                    android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://app.kilo.ai/signup")
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }.onFailure { showToast("Browser nahi khula") }
         }
     }
 
@@ -346,20 +382,17 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun installVsCodeExtension(extensionId: String) {
+    fun runKiloCommandFromUi(args: String) {
         viewModelScope.launch {
-            showToast("Installing $extensionId…")
-            val result = withContext(Dispatchers.IO) { IdeRuntime.installExtension(extensionId) }
+            showToast("Kilo command chal raha hai: $args")
+            val result = withContext(Dispatchers.IO) { IdeRuntime.runKiloCommand(args) }
             result.fold(
                 onSuccess = { output ->
-                    val current = preferences.value.installedExtensions
-                        .split(',').map { it.trim() }.filter { it.isNotBlank() }.toMutableSet()
-                    current.add(extensionId)
-                    prefsManager.setInstalledExtensions(current.joinToString(","))
-                    showToast("Installed $extensionId" + if (output.isBlank()) "" else " ✓")
+                    showToast("Kilo command done ✓")
+                    IdeRuntime.appendLog("kilo", "$args: ${output.takeLast(200)}")
                 },
                 onFailure = { err ->
-                    showToast("Extension install failed: ${err.message?.take(120)}")
+                    showToast("Kilo command failed: ${err.message?.take(140)}")
                 }
             )
         }

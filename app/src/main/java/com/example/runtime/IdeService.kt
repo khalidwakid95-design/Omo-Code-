@@ -21,7 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the PRoot-hosted OpenCode and code-server processes alive while the
+ * Keeps the PRoot-hosted OpenCode and Kilo Code CLI processes alive while the
  * app is in the background, and shows their status in an ongoing notification.
  */
 class IdeService : Service() {
@@ -49,7 +49,7 @@ class IdeService : Service() {
             }
 
             else -> {
-                startForegroundWith(buildNotification("Starting OpenCode & VS Code…"))
+                startForegroundWith(buildNotification("Starting OpenCode & Kilo CLI…"))
 
                 if (stateJob?.isActive != true) {
                     stateJob = scope.launch {
@@ -66,7 +66,7 @@ class IdeService : Service() {
                     startJob = scope.launch {
                         IdeRuntime.startServers()
                         val st = IdeRuntime.state.value
-                        if (!st.starting && !st.openCodeRunning && !st.codeServerRunning) {
+                        if (!st.starting && !st.openCodeRunning && !st.kiloCliRunning) {
                             ServiceCompat.stopForeground(
                                 this@IdeService,
                                 ServiceCompat.STOP_FOREGROUND_REMOVE
@@ -104,7 +104,7 @@ class IdeService : Service() {
                 "Omo Code servers",
                 NotificationManager.IMPORTANCE_LOW
             )
-            channel.description = "OpenCode and VS Code server status"
+            channel.description = "OpenCode and Kilo Code CLI server status"
             nm.createNotificationChannel(channel)
         }
     }
@@ -117,10 +117,10 @@ class IdeService : Service() {
                     append(": ").append(st.setupMessage.take(70))
                 }
             }
-            st.starting -> append("Starting OpenCode & VS Code…")
+            st.starting -> append("Starting OpenCode & Kilo CLI…")
             else -> {
                 append("OpenCode: ").append(if (st.openCodeRunning) "running" else "stopped")
-                append(" · VS Code: ").append(if (st.codeServerRunning) "running" else "stopped")
+                append(" · Kilo CLI: ").append(if (st.kiloCliRunning) "running" else "stopped")
                 st.lastError?.takeIf { it.isNotBlank() }?.let {
                     append(" · ").append(it.take(50))
                 }
