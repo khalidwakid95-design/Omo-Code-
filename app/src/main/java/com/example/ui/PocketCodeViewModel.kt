@@ -348,21 +348,6 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    /** Opens Kilo signup/login in the system browser (Kilo Code style web redirect). */
-    fun openKiloSignup() {
-        viewModelScope.launch {
-            val context = getApplication()
-            runCatching<Unit, Exception> {
-                context.startActivity(
-                    android.content.Intent(
-                        android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse("https://app.kilo.ai/signup")
-                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }.onFailure { showToast("Browser nahi khula") }
-        }
-    }
-
     fun setFreeAiAutoFallback(enabled: Boolean) {
         viewModelScope.launch {
             prefsManager.setFreeAiAutoFallback(enabled)

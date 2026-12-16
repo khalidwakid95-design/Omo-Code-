@@ -46,7 +46,6 @@ fun SettingsScreen(
     onActivateKiloFree: () -> Unit,
     onInstallKiloCli: () -> Unit,
     onRunKiloCommand: (String) -> Unit,
-    onOpenKiloSignup: () -> Unit,
     onOpenKiloCli: () -> Unit
 ) {
     val context = LocalContext.current
@@ -113,7 +112,17 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = onOpenKiloSignup,
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://app.kilo.ai/signup")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (_: Exception) {
+                        }
+                    },
                     modifier = Modifier.weight(1f)
                 ) { Text("Browser Signup") }
                 OutlinedButton(

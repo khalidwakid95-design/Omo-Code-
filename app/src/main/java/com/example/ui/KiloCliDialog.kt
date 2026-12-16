@@ -203,9 +203,9 @@ fun BrowserRedirectDialog(onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(24.dp)
-                .background(MaterialTheme.colorScheme.surface)
-        ) {
+                .background(MaterialTheme.colorScheme.surface),
             verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Text(
                 "Kilo Code — Browser Redirect",
                 style = MaterialTheme.typography.titleMedium,

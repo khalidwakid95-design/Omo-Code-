@@ -526,7 +526,6 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                             onActivateKiloFree = viewModel::activateKiloFree,
                             onInstallKiloCli = viewModel::installKiloCli,
                             onRunKiloCommand = viewModel::runKiloCommandFromUi,
-                            onOpenKiloSignup = viewModel::openKiloSignup,
                             onOpenKiloCli = { showKiloCli = true }
                         )
                     }
