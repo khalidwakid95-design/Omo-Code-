@@ -618,7 +618,7 @@ object IdeRuntime {
         // Give PRoot a moment to kill the guest tree, then force.
         runCatching {
             Thread.sleep(300)
-            listOf(oc, cs).forEach { proc ->
+            listOf(oc, kc).forEach { proc ->
                 if (proc != null && proc.isAlive) runCatching { proc.destroyForcibly() }
             }
         }
