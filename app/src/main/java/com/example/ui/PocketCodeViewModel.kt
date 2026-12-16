@@ -351,8 +351,8 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
     /** Opens Kilo signup/login in the system browser (Kilo Code style web redirect). */
     fun openKiloSignup() {
         viewModelScope.launch {
-            val context = getApplication().applicationContext
-            runCatching {
+            val context = getApplication()
+            runCatching<Unit, Exception> {
                 context.startActivity(
                     android.content.Intent(
                         android.content.Intent.ACTION_VIEW,
