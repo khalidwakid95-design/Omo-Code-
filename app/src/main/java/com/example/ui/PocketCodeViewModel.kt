@@ -193,6 +193,9 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
     private var openCodeLastFlushAt = 0L
     private var freeLimitRetried = false
     private var pendingFreeLimitRetry: Pair<String, AgentMode>? = null
+    private var openCodeSearchQuery: String = ""
+    private var showThinking: Boolean = true
+    private var effortLevel: String = "medium"
 
     private var activeTurnJob: Job? = null
     private var ubuntuBootstrapJob: Job? = null
@@ -520,6 +523,64 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
     fun clearAttachedFiles() {
         _attachedFiles.value = emptyList()
     }
+
+    // --- Model Search & Filter ---
+
+    fun setOpenCodeSearchQuery(query: String) {
+        openCodeSearchQuery = query
+    }
+
+    fun setShowThinking(enabled: Boolean) {
+        showThinking = enabled
+    }
+
+    fun setEffortLevel(level: String) {
+        effortLevel = level
+    }
+
+    /**
+     * Returns OpenCode models filtered by search query and optionally free-only.
+     * Kilo free models are always prioritized at the top.
+     */
+    fun getFilteredOpenCodeModels(freeOnly: Boolean): List<ModelOption> {
+        val all = _openCodeState.value.models
+        var filtered = all
+        if (openCodeSearchQuery.isNotBlank()) {
+            val q = openCodeSearchQuery.lowercase()
+            filtered = filtered.filter { m ->
+                m.id.lowercase().contains(q) ||
+                    m.name.lowercase().contains(q) ||
+                    m.providerID.lowercase().contains(q)
+            }
+        }
+        if (freeOnly) {
+            filtered = filtered.filter { m ->
+                m.id.endsWith(":free", true) ||
+                    m.id.endsWith("-free", true) ||
+                    m.id.startsWith("kilo-auto/") ||
+                    m.providerID == "kilo"
+            }
+        }
+        // Re-prioritize: Kilo free first, then other free, then everything else
+        return filtered.sortedWith(
+            compareBy<ModelOption> { m ->
+                when {
+                    m.id == "kilo-auto/free" -> 0
+                    m.id.startsWith("kilo-auto/") -> 1
+                    m.id.endsWith(":free", true) || m.id.endsWith("-free", true) -> 2
+                    m.providerID == "kilo" -> 3
+                    m.providerID == "opencode" -> 4
+                    else -> 5
+                }
+            }.thenBy { it.name.lowercase() }
+        )
+    }
+
+    fun getOpenCodeSearchQuery(): String = openCodeSearchQuery
+
+    fun getShowThinking(): Boolean = showThinking
+
+    fun getEffortLevel(): String = effortLevel
 
     // --- OpenCode server bridge (models + routing inside normal chat) ---
 

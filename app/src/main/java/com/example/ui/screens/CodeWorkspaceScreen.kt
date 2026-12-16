@@ -1007,7 +1007,7 @@ fun CodeWorkspaceScreen(
                     }) { Text("Keys & Usage") }
                 }
 
-                // OpenCode models from the built-in OpenCode / VS Code runtime
+                // OpenCode models from the built-in OpenCode runtime
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1029,7 +1029,7 @@ fun CodeWorkspaceScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "OpenCode (VS Code Runtime)",
+                                    "OpenCode (Runtime)",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1054,16 +1054,158 @@ fun CodeWorkspaceScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.Refresh,
                                         contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Refresh", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
 
-                        when {
-                            !ideState.rootfsInstalled -> {
+                        // Search
+                        var searchQuery by remember { mutableStateOf("") }
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = {
+                                searchQuery = it
+                                viewModel.setOpenCodeSearchQuery(it)
+                            },
+                            singleLine = true,
+                            label = { Text("Search models…") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        // Free models only toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val freeOnly = preferences.freeModelMode
+                            Switch(
+                                checked = freeOnly,
+                                onCheckedChange = { checked ->
+                                    viewModel.setFreeModelMode(checked)
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Free models only",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    "Show only kilo-auto/free and other free models",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        // Effort level selector
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Effort Level",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    "How much model should think before answering",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            androidx.compose.material3.DropdownMenu(
+                                expanded = true,
+                                onDismissRequest = {}
+                            ) {
+                                listOf("low", "medium", "high").forEach { level ->
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text(level.capitalize()) },
+                                        onClick = {
+                                            viewModel.setEffortLevel(level)
+                                        },
+                                        selected = viewModel.getEffortLevel() == level
+                                    )
+                                }
+                            }
+                        }
+
+                        val filteredModels = viewModel.getFilteredOpenCodeModels(preferences.freeModelMode)
+                        if (filteredModels.isEmpty()) {
+                            Text(
+                                "No models found",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            filteredModels.forEach { model ->
+                                val isSelected = openCodeState.selectedModel?.let {
+                                    it.id == model.id && it.providerID == model.providerID
+                                } == true
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) TerracottaPrimary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onSelectOpenCodeModel(model)
+                                            showProviderPicker = false
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                model.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                "${model.providerID} · ${model.id}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Text(
+                                                "✓ Selected",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TerracottaPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                showProviderPicker = false
+                                onOpenSetup()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("OpenCode config / setup") }
+                    }
+                }
+
+                when {
+                    !ideState.rootfsInstalled -> {
                                 Text(
                                     "OpenCode aur VS Code download nahi hue. Settings me runtime install karein.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1557,7 +1699,11 @@ private fun MessageStreamItem(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AssistantMetaHeader(message)
+                    AssistantMetaHeader(
+                        message,
+                        isThinking = agentStatus.isRunning,
+                        effortLevel = viewModel.getEffortLevel()
+                    )
                     PlanProposalCard(
                         planJson = message.planJson,
                         markdownBody = cleanedBody,
@@ -1602,7 +1748,11 @@ private fun MessageStreamItem(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AssistantMetaHeader(message)
+                    AssistantMetaHeader(
+                        message,
+                        isThinking = agentStatus.isRunning,
+                        effortLevel = viewModel.getEffortLevel()
+                    )
                     RichMarkdownContent(
                         markdown = message.content,
                         onSaveCodeBlock = onSaveCodeBlock,
@@ -1616,7 +1766,7 @@ private fun MessageStreamItem(
 }
 
 @Composable
-private fun AssistantMetaHeader(message: MessageEntity) {
+private fun AssistantMetaHeader(message: MessageEntity, isThinking: Boolean = false, effortLevel: String = "") {
     if (message.providerName.isBlank() && message.inputTokens == 0) return
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1624,19 +1774,34 @@ private fun AssistantMetaHeader(message: MessageEntity) {
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
-            imageVector = Icons.Outlined.Terminal,
+            imageVector = if (isThinking) Icons.Outlined.Psychology else Icons.Outlined.Terminal,
             contentDescription = null,
-            tint = TerracottaPrimary,
+            tint = if (isThinking) EmeraldSuccess else TerracottaPrimary,
             modifier = Modifier.size(14.dp)
         )
-        Text(
-            text = "${message.providerName} · ${message.modelName}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "${message.providerName} · ${message.modelName}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (effortLevel.isNotBlank()) {
+                Text(
+                    text = "Effort: $effortLevel${if (isThinking) " · Thinking…" else ""}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = if (isThinking) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (isThinking) {
+                Text(
+                    text = "Thinking…",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = EmeraldSuccess
+                )
+            }
+        }
         if (message.inputTokens + message.outputTokens > 0) {
             Text(
                 text = "${message.inputTokens + message.outputTokens} tok · ${message.latencyMs}ms",
