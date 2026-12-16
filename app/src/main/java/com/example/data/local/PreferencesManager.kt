@@ -21,7 +21,11 @@ data class AppPreferences(
     val webSearchEnabled: Boolean = true,
     val activeSessionId: String = "",
     val activeWorkspaceId: String = "",
-    val freeModelMode: Boolean = false
+    val freeModelMode: Boolean = false,
+    val vsCodeLiteMode: Boolean = true,
+    val freeAiAutoFallback: Boolean = true,
+    val kiloApiKey: String = "",
+    val installedExtensions: String = ""
 )
 
 class PreferencesManager(private val context: Context) {
@@ -35,6 +39,10 @@ class PreferencesManager(private val context: Context) {
         val ACTIVE_SESSION_ID = stringPreferencesKey("active_session_id")
         val ACTIVE_WORKSPACE_ID = stringPreferencesKey("active_workspace_id")
         val FREE_MODEL_MODE = booleanPreferencesKey("free_model_mode")
+        val VSCODE_LITE_MODE = booleanPreferencesKey("vscode_lite_mode")
+        val FREE_AI_AUTO_FALLBACK = booleanPreferencesKey("free_ai_auto_fallback")
+        val KILO_API_KEY = stringPreferencesKey("kilo_api_key")
+        val INSTALLED_EXTENSIONS = stringPreferencesKey("installed_extensions")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -51,7 +59,11 @@ class PreferencesManager(private val context: Context) {
             webSearchEnabled = prefs[Keys.WEB_SEARCH_ENABLED] ?: true,
             activeSessionId = prefs[Keys.ACTIVE_SESSION_ID] ?: "",
             activeWorkspaceId = prefs[Keys.ACTIVE_WORKSPACE_ID] ?: "",
-            freeModelMode = prefs[Keys.FREE_MODEL_MODE] ?: false
+            freeModelMode = prefs[Keys.FREE_MODEL_MODE] ?: false,
+            vsCodeLiteMode = prefs[Keys.VSCODE_LITE_MODE] ?: true,
+            freeAiAutoFallback = prefs[Keys.FREE_AI_AUTO_FALLBACK] ?: true,
+            kiloApiKey = prefs[Keys.KILO_API_KEY] ?: "",
+            installedExtensions = prefs[Keys.INSTALLED_EXTENSIONS] ?: ""
         )
     }
 
@@ -92,5 +104,21 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setFreeModelMode(enabled: Boolean) {
         context.dataStore.edit { it[Keys.FREE_MODEL_MODE] = enabled }
+    }
+
+    suspend fun setVsCodeLiteMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VSCODE_LITE_MODE] = enabled }
+    }
+
+    suspend fun setFreeAiAutoFallback(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.FREE_AI_AUTO_FALLBACK] = enabled }
+    }
+
+    suspend fun setKiloApiKey(key: String) {
+        context.dataStore.edit { it[Keys.KILO_API_KEY] = key.trim() }
+    }
+
+    suspend fun setInstalledExtensions(value: String) {
+        context.dataStore.edit { it[Keys.INSTALLED_EXTENSIONS] = value }
     }
 }

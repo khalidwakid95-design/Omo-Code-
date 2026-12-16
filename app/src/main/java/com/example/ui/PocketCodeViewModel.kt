@@ -68,7 +68,8 @@ enum class AppDestination(val route: String, val label: String) {
     CODE("code", "Chat"),
     FILES("files", "Changes"),
     TERMINAL("terminal", "Terminal"),
-    PROVIDERS("providers", "Keys")
+    PROVIDERS("providers", "Keys"),
+    SETTINGS("settings", "Settings")
 }
 
 data class AgentUiStatus(
@@ -190,6 +191,10 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
     private val openCodeMessageCreatedAt = HashMap<String, Long>()
     private var openCodeMessageSeq = 0
     private var openCodeLastFlushAt = 0L
+    private var freeLimitRetried = false
+    private var pendingFreeLimitRetry: Pair<String, AgentMode>? = null
+    private var freeLimitRetried = false
+    private var pendingFreeLimitRetry: Pair<String, AgentMode>? = null
 
     private var activeTurnJob: Job? = null
     private var ubuntuBootstrapJob: Job? = null
@@ -236,6 +241,7 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
             runCatching {
                 withContext(Dispatchers.IO) {
                     val (ws, _) = repository.ensureInitialized()
+                    runCatching { ensureKiloFreeProvider() }
                     val currentPref = preferences.value
                     val sess = repository.getOrCreateActiveSession(ws.id, currentPref.activeSessionId)
                     prefsManager.setActiveSessionId(sess.id)
@@ -244,6 +250,7 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }.onSuccess { ws ->
                 refreshFiles(ws)
+                runCatching { ensureKiloFreeProvider() }
                 startUbuntuBootstrapIfNeeded(ws, forceResume = false)
             }.onFailure { err ->
                 showToast("Startup warning: ${err.message ?: "storage init failed"}")
@@ -257,6 +264,152 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
 
     fun showToast(msg: String) {
         _toastEvent.value = msg
+    }
+
+    /**
+     * Kilo AI Gateway offers anonymous free models (no login / no API key).
+     * It is seeded as a normal Omo provider so chat keeps working even when
+     * the OpenCode runtime is not installed or its free quota is exhausted.
+     */
+    private suspend fun ensureKiloFreeProvider() {
+        val all = repository.getAllProviders()
+        val existing = all.firstOrNull { it.providerType == ProviderType.KILO_FREE.name }
+        if (existing == null) {
+            repository.upsertProvider(
+                ProviderConfigEntity(
+                    label = "Kilo Gateway — Free (No Key)",
+                    providerType = ProviderType.KILO_FREE.name,
+                    baseUrl = ProviderType.KILO_FREE.defaultBaseUrl,
+                    modelId = ProviderType.KILO_FREE.defaultModel,
+                    apiKey = preferences.value.kiloApiKey,
+                    isEnabled = true,
+                    priorityOrder = 0,
+                    dailyTokenCap = 0L,
+                    inputPricePer1M = 0.0,
+                    outputPricePer1M = 0.0
+                )
+            )
+        } else {
+            if (!existing.isEnabled) {
+                repository.upsertProvider(existing.copy(isEnabled = true))
+            }
+            val key = preferences.value.kiloApiKey
+            if (key.isNotBlank() && existing.apiKey != key) {
+                repository.upsertProvider(existing.copy(apiKey = key))
+            }
+        }
+    }
+
+    /** Makes Kilo Free the active chat model (clears any OpenCode model). */
+    fun activateKiloFree() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { ensureKiloFreeProvider() }
+            val kilo = repository.getAllProviders()
+                .firstOrNull { it.providerType == ProviderType.KILO_FREE.name }
+            if (kilo == null) {
+                showToast("Kilo Free provider could not be created")
+                return@launch
+            }
+            clearSelectedOpenCodeModel()
+            activeSession.value?.let { sess ->
+                repository.updateSession(sess.copy(activeProviderId = kilo.id))
+            }
+            showToast("Kilo Free active — no API key needed")
+        }
+    }
+
+    fun setVsCodeLiteMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsManager.setVsCodeLiteMode(enabled)
+            withContext(Dispatchers.IO) { IdeRuntime.setVsCodeLiteMode(enabled) }
+            showToast(
+                if (enabled) "VS Code Lite mode on — kam memory, tez editor"
+                else "VS Code full mode on"
+            )
+        }
+    }
+
+    fun setFreeAiAutoFallback(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsManager.setFreeAiAutoFallback(enabled)
+            showToast(if (enabled) "Auto fallback to Kilo Free enabled" else "Free-limit auto fallback off")
+        }
+    }
+
+    fun setKiloApiKey(key: String) {
+        viewModelScope.launch {
+            prefsManager.setKiloApiKey(key)
+            withContext(Dispatchers.IO) {
+                repository.getAllProviders()
+                    .filter { it.providerType == ProviderType.KILO_FREE.name }
+                    .forEach { repository.upsertProvider(it.copy(apiKey = key.trim())) }
+            }
+            showToast(if (key.isBlank()) "Kilo key cleared — anonymous free mode" else "Kilo API key saved")
+        }
+    }
+
+    fun installVsCodeExtension(extensionId: String) {
+        viewModelScope.launch {
+            showToast("Installing $extensionId…")
+            val result = withContext(Dispatchers.IO) { IdeRuntime.installExtension(extensionId) }
+            result.fold(
+                onSuccess = { output ->
+                    val current = preferences.value.installedExtensions
+                        .split(',').map { it.trim() }.filter { it.isNotBlank() }.toMutableSet()
+                    current.add(extensionId)
+                    prefsManager.setInstalledExtensions(current.joinToString(","))
+                    showToast("Installed $extensionId" + if (output.isBlank()) "" else " ✓")
+                },
+                onFailure = { err ->
+                    showToast("Extension install failed: ${err.message?.take(120)}")
+                }
+            )
+        }
+    }
+
+    private fun isFreeUsageLimit(message: String?): Boolean {
+        val text = message?.lowercase() ?: return false
+        return text.contains("free usage limit") ||
+            text.contains("free limit reached") ||
+            (text.contains("usage limit") && text.contains("free"))
+    }
+
+    /**
+     * When OpenCode reports its server-side free quota, switch this session to
+     * the native Kilo Gateway free provider (anonymous, no key) and retry the
+     * same prompt once. Returns true when the fallback was applied.
+     */
+    private suspend fun fallbackToKiloFree(
+        sess: SessionEntity,
+        userMessageId: String,
+        promptText: String,
+        mode: AgentMode
+    ): Boolean {
+        if (!preferences.value.freeAiAutoFallback) return false
+        if (pendingFreeLimitRetry != null) return false
+        val kilo = runCatching {
+            ensureKiloFreeProvider()
+            repository.getAllProviders()
+                .firstOrNull { it.providerType == ProviderType.KILO_FREE.name && it.isEnabled }
+        }.getOrNull() ?: return false
+        clearSelectedOpenCodeModel()
+        repository.updateSession(sess.copy(activeProviderId = kilo.id))
+        if (userMessageId.isNotBlank()) {
+            runCatching { repository.deleteMessage(userMessageId) }
+        }
+        repository.addMessage(
+            MessageEntity(
+                sessionId = sess.id,
+                role = MessageRole.ASSISTANT.name,
+                content = "⚡ OpenCode free limit reached — Kilo Free (no API key) par switch karke " +
+                    "same prompt retry kiya ja raha hai…",
+                mode = mode.name,
+                providerName = "Kilo Free",
+                modelName = kilo.modelId
+            )
+        )
+        pendingFreeLimitRetry = promptText to mode
+        return true
     }
 
     // --- Mode, Session & Composer actions ---
@@ -376,14 +529,26 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
         }
         result.fold(
             onSuccess = { (models, agents) ->
+                val prioritized = models.sortedWith(
+                    compareBy<ModelOption> { m ->
+                        when {
+                            m.id == "kilo-auto/free" -> 0
+                            m.id.startsWith("kilo-auto/") -> 1
+                            m.id.endsWith(":free", true) || m.id.endsWith("-free", true) -> 2
+                            m.providerID == "kilo" -> 3
+                            m.providerID == "opencode" -> 4
+                            else -> 5
+                        }
+                    }.thenBy { it.name.lowercase() }
+                )
                 _openCodeState.update { st ->
                     val current = st.selectedModel
                     val matched = current?.let { sel ->
-                        models.firstOrNull { it.id == sel.id && it.providerID == sel.providerID }
+                        prioritized.firstOrNull { it.id == sel.id && it.providerID == sel.providerID }
                     }
                     st.copy(
                         loadingModels = false,
-                        models = models,
+                        models = prioritized,
                         agents = agents,
                         selectedModel = matched ?: current,
                         error = null
@@ -391,7 +556,7 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 IdeRuntime.appendLog(
                     "opencode",
-                    "Loaded ${models.size} model(s), ${agents.size} agent(s)"
+                    "Loaded ${prioritized.size} model(s), ${agents.size} agent(s)"
                 )
             },
             onFailure = { err ->
@@ -668,7 +833,8 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
         promptText: String,
         mode: AgentMode,
         model: ModelOption,
-        attachedFiles: List<String>
+        attachedFiles: List<String>,
+        addUserMessage: Boolean = true
     ) {
         val agent = _openCodeState.value.selectedAgent
         val effectivePrompt = if (attachedFiles.isNotEmpty()) {
@@ -685,7 +851,9 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
                 content = promptText,
                 mode = mode.name
             )
-            repository.addMessage(userMessage)
+            if (addUserMessage) {
+                repository.addMessage(userMessage)
+            }
             activeOpenCodeTurnStartedAt = userMessage.createdAt + 1
             activeOpenCodeTurnError = null
             openCodeTextByMessage.clear()
@@ -719,35 +887,52 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
                     persistOpenCodeAssistantMessages(sess.id, ocSid, model)
                 }
                 val failedError = activeOpenCodeTurnError
-                if (failedError != null && !openCodeHasError(sess.id, ocSid)) {
-                    repository.addMessage(
-                        MessageEntity(
-                            sessionId = sess.id,
-                            role = MessageRole.ASSISTANT.name,
-                            content = "OpenCode error: $failedError",
-                            mode = mode.name,
-                            providerName = "OpenCode",
-                            modelName = model.id,
-                            isError = true,
-                            createdAt = System.currentTimeMillis()
+                if (failedError != null) {
+                    val fellBack = if (isFreeUsageLimit(failedError) && !freeLimitRetried) {
+                        freeLimitRetried = true
+                        fallbackToKiloFree(sess, userMessage.id.takeIf { addUserMessage }.orEmpty(), promptText, mode)
+                    } else {
+                        false
+                    }
+                    if (!fellBack && !openCodeHasError(sess.id, ocSid)) {
+                        repository.addMessage(
+                            MessageEntity(
+                                sessionId = sess.id,
+                                role = MessageRole.ASSISTANT.name,
+                                content = "OpenCode error: $failedError",
+                                mode = mode.name,
+                                providerName = "OpenCode",
+                                modelName = model.id,
+                                isError = true,
+                                createdAt = System.currentTimeMillis()
+                            )
                         )
-                    )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                repository.addMessage(
-                    MessageEntity(
-                        sessionId = sess.id,
-                        role = MessageRole.ASSISTANT.name,
-                        content = "OpenCode error: ${e.message ?: "request failed"}",
-                        mode = mode.name,
-                        providerName = "OpenCode",
-                        modelName = model.id,
-                        isError = true
+                val errText = e.message ?: "request failed"
+                val fellBack = if (isFreeUsageLimit(errText) && !freeLimitRetried) {
+                    freeLimitRetried = true
+                    fallbackToKiloFree(sess, userMessage.id.takeIf { addUserMessage }.orEmpty(), promptText, mode)
+                } else {
+                    false
+                }
+                if (!fellBack) {
+                    repository.addMessage(
+                        MessageEntity(
+                            sessionId = sess.id,
+                            role = MessageRole.ASSISTANT.name,
+                            content = "OpenCode error: $errText",
+                            mode = mode.name,
+                            providerName = "OpenCode",
+                            modelName = model.id,
+                            isError = true
+                        )
                     )
-                )
-                _openCodeState.update { it.copy(error = e.message ?: "OpenCode request failed") }
+                    _openCodeState.update { it.copy(error = errText) }
+                }
             } finally {
                 if (activeOpenCodeSessionId == ocSid) {
                     activeOpenCodeSessionId = null
@@ -757,6 +942,15 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 _agentStatus.value = AgentUiStatus(isRunning = false)
                 if (isActive) refreshFiles(ws)
+                val retry = pendingFreeLimitRetry
+                pendingFreeLimitRetry = null
+                if (retry != null && isActive) {
+                    viewModelScope.launch {
+                        delay(700)
+                        freeLimitRetried = false
+                        sendPromptInternal(retry.first, retry.second)
+                    }
+                }
             }
         }
     }
@@ -767,6 +961,7 @@ class PocketCodeViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
+        freeLimitRetried = false
 
         // Handle Claude Code Slash Commands directly
         if (trimmed.startsWith("/")) {

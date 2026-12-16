@@ -81,6 +81,7 @@ import com.example.ui.VsCodeFullScreenDialog
 import com.example.ui.screens.CodeWorkspaceScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.ProvidersAnalyticsScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TerminalScreen
 import com.example.ui.theme.PocketCodeTheme
 
@@ -167,7 +168,6 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
 
     var showSessionsSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
     var showIdeSetup by remember { mutableStateOf(false) }
     var showVsCode by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -332,10 +332,10 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Settings & Runtime (OpenCode / VS Code)") },
+                                    text = { Text("Settings (Theme, Free AI, Extensions)") },
                                     onClick = {
                                         showOverflowMenu = false
-                                        showSettingsSheet = true
+                                        navigateTo(AppDestination.SETTINGS)
                                     }
                                 )
                                 DropdownMenuItem(
@@ -511,6 +511,24 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
                             onClearUsageLogs = viewModel::clearUsageAnalytics
                         )
                     }
+
+                    composable(AppDestination.SETTINGS.route) {
+                        SettingsScreen(
+                            preferences = prefs,
+                            onToggleDarkTheme = viewModel::setDarkTheme,
+                            onToggleWebSearch = viewModel::setWebSearchEnabled,
+                            onToggleAutoApprove = viewModel::setAutoApproveTools,
+                            onToggleAskFolder = viewModel::setAskFolderAccessPermission,
+                            onToggleMultiKeyFailover = viewModel::setMultiKeyFailover,
+                            onToggleFreeModelMode = viewModel::setFreeModelMode,
+                            onToggleVsCodeLite = viewModel::setVsCodeLiteMode,
+                            onToggleFreeFallback = viewModel::setFreeAiAutoFallback,
+                            onKiloKeySaved = viewModel::setKiloApiKey,
+                            onActivateKiloFree = viewModel::activateKiloFree,
+                            onInstallExtension = viewModel::installVsCodeExtension,
+                            onOpenVsCode = { showVsCode = true }
+                        )
+                    }
                 }
             }
         }
@@ -531,120 +549,6 @@ fun OmoCodeRoot(viewModel: PocketCodeViewModel) {
             onLinkSafFolder = { safFolderLauncher.launch(null) },
             onDismiss = { showSessionsSheet = false }
         )
-    }
-
-    if (showSettingsSheet) {
-        ModalBottomSheet(onDismissRequest = { showSettingsSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text("Omo Code Settings", style = MaterialTheme.typography.titleLarge)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Free Model Mode", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Fetch models from API and auto-select best free model per provider",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(checked = prefs.freeModelMode, onCheckedChange = viewModel::setFreeModelMode)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Dark Theme", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Warm charcoal developer studio",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(checked = prefs.darkTheme, onCheckedChange = viewModel::setDarkTheme)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Google / Web Search Tool", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Allow AI to search the live web before coding",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(checked = prefs.webSearchEnabled, onCheckedChange = viewModel::setWebSearchEnabled)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Ask Folder & File Read Permission", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Prompt Approve / Reject when AI enters folders or reads files",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = prefs.askFolderAccessPermission,
-                        onCheckedChange = viewModel::setAskFolderAccessPermission
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Auto-Approve All Agent Tools", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Skip Approve / Reject prompts for file writes & shell",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(checked = prefs.autoApproveTools, onCheckedChange = viewModel::setAutoApproveTools)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Multi-Key Token Pooling & Failover", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Automatically switch keys/providers on rate limit or quota",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(checked = prefs.multiKeyFailover, onCheckedChange = viewModel::setMultiKeyFailover)
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                IdeSetupContent(
-                    showTitle = true,
-                    scrollable = false,
-                    horizontalPadding = 0.dp,
-                    bottomPadding = 0.dp,
-                    onOpenVsCode = {
-                        showSettingsSheet = false
-                        showVsCode = true
-                    }
-                )
-            }
-        }
     }
 
     if (showIdeSetup) {

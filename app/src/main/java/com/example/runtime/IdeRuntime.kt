@@ -20,7 +20,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -55,7 +57,58 @@ object IdeRuntime {
     private const val TAG = "IdeRuntime"
 
     private const val DEFAULT_OPENCODE_CONFIG = """{
-  "${'$'}schema": "https://opencode.ai/config.json"
+  "${'$'}schema": "https://opencode.ai/config.json",
+  "providers": {
+    "kilo": {
+      "name": "Kilo Gateway (Free)",
+      "env": ["KILO_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://ai-gateway.kilo.ai/api/v1"
+      },
+      "models": {
+        "kilo-auto/free": { "name": "Kilo Auto (free)" },
+        "kilo-auto/balanced": { "name": "Kilo Auto Balanced" },
+        "kilo-auto/efficient": { "name": "Kilo Auto Efficient" },
+        "kilo-auto/small": { "name": "Kilo Auto Small" }
+      }
+    }
+  }
+}"""
+
+    private const val KILO_PROVIDER_JSON = """{
+  "name": "Kilo Gateway (Free)",
+  "env": ["KILO_API_KEY"],
+  "package": "@opencode/ai/providers/openai-compatible",
+  "settings": {
+    "baseURL": "https://ai-gateway.kilo.ai/api/v1"
+  },
+  "models": {
+    "kilo-auto/free": { "name": "Kilo Auto (free)" },
+    "kilo-auto/balanced": { "name": "Kilo Auto Balanced" },
+    "kilo-auto/efficient": { "name": "Kilo Auto Efficient" },
+    "kilo-auto/small": { "name": "Kilo Auto Small" }
+  }
+}"""
+
+    private const val LITE_CODE_SERVER_SETTINGS = """{
+  "workbench.startupEditor": "none",
+  "workbench.tips.enabled": false,
+  "workbench.welcomePage.walkthroughs.openOnInstall": false,
+  "extensions.autoUpdate": false,
+  "extensions.autoCheckUpdates": false,
+  "telemetry.telemetryLevel": "off",
+  "update.mode": "none",
+  "editor.minimap.enabled": false,
+  "editor.renderWhitespace": "none",
+  "workbench.layoutControl.enabled": false,
+  "window.commandCenter": false,
+  "files.watcherExclude": {
+    "**/.git/objects/**": true,
+    "**/node_modules/**": true,
+    "**/.gradle/**": true
+  },
+  "search.followSymlinks": false
 }"""
 
     private lateinit var appContext: Context
@@ -104,6 +157,17 @@ object IdeRuntime {
 
     fun opencodeConfig(): String =
         prefs.getString("opencode_config", null) ?: DEFAULT_OPENCODE_CONFIG
+
+    /**
+     * Kilo Gateway accepts anonymous traffic ("anonymous" placeholder) and
+     * also works with an optional personal key. Default keeps free mode.
+     */
+    private fun kiloApiKey(): String =
+        prefs.getString("kilo_api_key", null)?.takeIf { it.isNotBlank() } ?: "anonymous"
+
+    fun setKiloApiKey(key: String) {
+        prefs.edit().putString("kilo_api_key", key.trim()).apply()
+    }
 
     fun setOpencodeConfig(json: String) {
         prefs.edit().putString("opencode_config", json).apply()
@@ -209,7 +273,8 @@ object IdeRuntime {
                             bindDir = bindDir,
                             extraEnv = mapOf(
                                 "OPENCODE_SERVER_PASSWORD" to serverPassword,
-                                "OPENCODE_DISABLE_AUTOUPDATE" to "1"
+                                "OPENCODE_DISABLE_AUTOUPDATE" to "1",
+                                "KILO_API_KEY" to kiloApiKey()
                             )
                         )
                     }
@@ -414,11 +479,114 @@ object IdeRuntime {
     private fun prepareOpencodeConfig() {
         val dir = File(ubuntuManager.rootfsDir, "root/.config/opencode").apply { mkdirs() }
         runCatching {
-            File(dir, "opencode.json").writeText(opencodeConfig())
+            val merged = mergeKiloProvider(opencodeConfig())
+            File(dir, "opencode.json").writeText(merged)
             appendLog("setup", "Wrote /root/.config/opencode/opencode.json")
         }.onFailure { err ->
             appendLog("setup", "Config write failed: ${err.message}")
         }
+        writeCodeServerSettings()
+    }
+
+    /**
+     * Adds the anonymous Kilo Gateway provider (free, no login / no API key)
+     * to whatever config the user already has, without touching their entries.
+     */
+    private fun mergeKiloProvider(rawConfig: String): String {
+        return runCatching {
+            val root = JSONObject(rawConfig)
+            val providers = root.optJSONObject("providers") ?: JSONObject().also {
+                root.put("providers", it)
+            }
+            if (!providers.has("kilo")) {
+                providers.put("kilo", JSONObject(KILO_PROVIDER_JSON))
+            }
+            root.toString(2)
+        }.getOrElse {
+            appendLog("setup", "Config merge warning: ${it.message} — using Kilo defaults")
+            DEFAULT_OPENCODE_CONFIG
+        }
+    }
+
+    /** Lean code-server settings (lite mode by default) inside the rootfs. */
+    private fun writeCodeServerSettings() {
+        runCatching {
+            val userDir = File(
+                ubuntuManager.rootfsDir,
+                "root/.local/share/code-server/User"
+            ).apply { mkdirs() }
+            val target = File(userDir, "settings.json")
+            val lite = prefs.getBoolean("vscode_lite_mode", true)
+            if (lite || !target.exists()) {
+                val base = JSONObject(LITE_CODE_SERVER_SETTINGS)
+                if (target.exists()) {
+                    runCatching { JSONObject(target.readText()) }
+                        .getOrNull()
+                        ?.let { existing ->
+                            existing.keys().forEach { key ->
+                                if (!base.has(key)) base.put(key, existing.get(key))
+                            }
+                        }
+                }
+                target.writeText(base.toString(2))
+                appendLog("setup", "code-server settings written (lite=${lite})")
+            }
+            File(ubuntuManager.rootfsDir, "root/.local/share/code-server/extensions")
+                .apply { mkdirs() }
+        }.onFailure { err ->
+            appendLog("setup", "code-server settings failed: ${err.message}")
+        }
+    }
+
+    fun setVsCodeLiteMode(enabled: Boolean) {
+        prefs.edit().putBoolean("vscode_lite_mode", enabled).apply()
+        if (::appContext.isInitialized) writeCodeServerSettings()
+    }
+
+    /**
+     * Runs a shell command inside the PRoot guest against the active workspace
+     * and returns its combined stdout/stderr. Used for extension installs and
+     * other runtime maintenance from the native UI.
+     */
+    suspend fun runGuestCommand(command: String, timeoutMs: Long = 180_000L): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!::appContext.isInitialized) error("Runtime not initialised")
+                val (_, bindDir) = resolveActiveWorkspace()
+                val pb = ubuntuManager.buildProotProcessBuilder(
+                    wrappedBashCommand = command,
+                    workspaceBindDir = bindDir,
+                    guestCwd = WORKSPACE_GUEST,
+                    sessionEnv = mapOf("SHELL" to "/bin/bash")
+                )
+                pb.redirectErrorStream(true)
+                val process = pb.start()
+                val output = StringBuilder()
+                val reader = process.inputStream.bufferedReader()
+                val deadline = System.currentTimeMillis() + timeoutMs
+                while (true) {
+                    val line = reader.readLine()
+                    if (line == null) break
+                    output.appendLine(line)
+                    if (System.currentTimeMillis() > deadline) {
+                        process.destroy()
+                        break
+                    }
+                }
+                val finished = runCatching { process.waitFor() }.isSuccess
+                if (!finished) process.destroy()
+                appendLog("command", "$command -> ${output.take(200)}")
+                output.toString()
+            }
+        }
+
+    fun installExtension(extensionId: String): Result<String> {
+        val id = extensionId.trim()
+        if (id.isBlank()) return Result.failure(IllegalArgumentException("Extension id required"))
+        val cmd = "code-server --install-extension ${id.replace("\"", "")} " +
+            "--extensions-dir /root/.local/share/code-server/extensions 2>&1"
+        val result = runBlocking { runGuestCommand(cmd, timeoutMs = 240_000L) }
+        return result
     }
 
     private fun launchGuest(

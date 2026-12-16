@@ -115,6 +115,9 @@ class PocketCodeRepository(
     suspend fun getMessages(sessionId: String): List<MessageEntity> =
         db.messageDao().getMessagesForSession(sessionId)
 
+    suspend fun deleteMessage(messageId: String) =
+        db.messageDao().deleteMessage(messageId)
+
     suspend fun clearSessionMessages(sessionId: String) =
         db.messageDao().clearSessionMessages(sessionId)
 

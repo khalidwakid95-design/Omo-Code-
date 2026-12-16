@@ -107,6 +107,23 @@ enum class ProviderType(
         defaultOutputPricePer1M = 0.0,
         requiresApiKey = false
     ),
+    KILO_FREE(
+        displayName = "Kilo Gateway — Free (No Key)",
+        defaultBaseUrl = "https://ai-gateway.kilo.ai/api/v1/chat/completions",
+        defaultModel = "kilo-auto/free",
+        suggestedModels = listOf(
+            "kilo-auto/free",
+            "kilo-auto/balanced",
+            "kilo-auto/efficient",
+            "kilo-auto/small",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "z-ai/glm-5.3:free",
+            "openrouter/free"
+        ),
+        defaultInputPricePer1M = 0.0,
+        defaultOutputPricePer1M = 0.0,
+        requiresApiKey = false
+    ),
     CUSTOM_OPENAI(
         displayName = "Custom OpenAI-Compatible",
         defaultBaseUrl = "http://127.0.0.1:11434/v1/chat/completions",

@@ -106,6 +106,7 @@ class MultiProviderLlmClient(private val baseClient: OkHttpClient) {
             ProviderType.GROQ,
             ProviderType.DEEPSEEK,
             ProviderType.AIRLLM_LOCAL,
+            ProviderType.KILO_FREE,
             ProviderType.CUSTOM_OPENAI -> callOpenAiCompatible(provider, systemPrompt, messages, tools, startMs, maxTokens)
         }
     }
@@ -649,6 +650,7 @@ class MultiProviderLlmClient(private val baseClient: OkHttpClient) {
                             ProviderType.OPENROUTER -> id.endsWith(":free") ||
                                 (promptPerToken != null && completionPerToken != null && promptPerToken == 0.0 && completionPerToken == 0.0)
                             ProviderType.GROQ -> true // Groq provides free-tier access across chat models
+                            ProviderType.KILO_FREE -> id.startsWith("kilo-auto/") || id.endsWith(":free")
                             ProviderType.AIRLLM_LOCAL, ProviderType.CUSTOM_OPENAI -> true
                             else -> false
                         }
@@ -726,6 +728,7 @@ class MultiProviderLlmClient(private val baseClient: OkHttpClient) {
             ProviderType.OPENAI -> "gpt-4o-mini"
             ProviderType.ANTHROPIC -> "claude-3-5-haiku-20241022"
             ProviderType.AIRLLM_LOCAL -> "Qwen/Qwen2.5-Coder-7B-Instruct"
+            ProviderType.KILO_FREE -> "kilo-auto/free"
             ProviderType.CUSTOM_OPENAI -> "qwen2.5-coder:7b"
         }
     }
