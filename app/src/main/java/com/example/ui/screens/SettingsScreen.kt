@@ -13,6 +13,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -117,14 +118,15 @@ fun SettingsScreen(
                 ) { Text("Browser Signup") }
                 OutlinedButton(
                     onClick = {
-                        runCatching {
+                        try {
                             context.startActivity(
                                 Intent(
                                     Intent.ACTION_VIEW,
                                     Uri.parse("https://app.kilo.ai")
                                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
-                        }.onFailure { }
+                        } catch (_: Exception) {
+                        }
                     }
                 ) { Text("Kilo Website") }
             }
