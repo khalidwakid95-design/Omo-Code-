@@ -1516,6 +1516,7 @@ fun CodeWorkspaceScreen(
     }
 }
 
+
 @Composable
 private fun OmoCodeHeroEmptyState(
     onPromptClick: (String) -> Unit
@@ -1779,7 +1780,7 @@ private fun AssistantMetaHeader(message: MessageEntity, isThinking: Boolean = fa
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
-            imageVector = if (isThinking) Icons.Outlined.Lightbulb else Icons.Outlined.Terminal,
+            imageVector = if (isThinking) Icons.Outlined.Info else Icons.Outlined.Terminal,
             contentDescription = null,
             tint = if (isThinking) EmeraldSuccess else TerracottaPrimary,
             modifier = Modifier.size(14.dp)
