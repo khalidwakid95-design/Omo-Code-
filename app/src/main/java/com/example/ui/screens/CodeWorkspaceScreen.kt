@@ -232,7 +232,9 @@ fun CodeWorkspaceScreen(
                                 onRunCodeBlock(cmd)
                                 onNavigate(AppDestination.TERMINAL)
                             },
-                            onCopied = onShowToast
+                            onCopied = onShowToast,
+                            agentStatus = agentStatus,
+                            viewModel = viewModel
                         )
                     }
                 }
@@ -1650,7 +1652,9 @@ private fun MessageStreamItem(
     onUndoFile: (String) -> Unit,
     onSaveCodeBlock: (String, String) -> Unit,
     onRunCodeBlock: (String) -> Unit,
-    onCopied: (String) -> Unit
+    onCopied: (String) -> Unit,
+    agentStatus: AgentUiStatus,
+    viewModel: PocketCodeViewModel
 ) {
     val role = runCatching { MessageRole.valueOf(message.role) }.getOrDefault(MessageRole.ASSISTANT)
     when (role) {
@@ -1775,7 +1779,7 @@ private fun AssistantMetaHeader(message: MessageEntity, isThinking: Boolean = fa
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
-            imageVector = if (isThinking) Icons.Outlined.SmartToy else Icons.Outlined.Terminal,
+            imageVector = if (isThinking) Icons.Outlined.Lightbulb else Icons.Outlined.Terminal,
             contentDescription = null,
             tint = if (isThinking) EmeraldSuccess else TerracottaPrimary,
             modifier = Modifier.size(14.dp)
